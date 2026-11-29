@@ -194,7 +194,13 @@ const MultiImageAnalysisPage = () => {
         >
           <SupportedCropsBar label="Supported Crops (Max 5 images per batch)" />
           {(batchResult || apiError) && (
-            <Button variant="secondary" size="sm" icon={FiRefreshCw} onClick={handleReset}>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={FiRefreshCw}
+              disabled={analyzing}
+              onClick={handleReset}
+            >
               New Batch
             </Button>
           )}
@@ -226,10 +232,26 @@ const MultiImageAnalysisPage = () => {
         </Card>
 
         <div className="kv-page-stack">
-          {apiError && (
-            <div className="kv-alert kv-alert-danger" role="alert">
-              <FiAlertCircle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span>{apiError}</span>
+          {apiError && !analyzing && (
+            <div
+              className="kv-alert kv-alert-danger"
+              style={{ justifyContent: 'space-between', alignItems: 'center' }}
+              role="alert"
+            >
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                <FiAlertCircle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{apiError}</span>
+              </div>
+              {files.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={FiRefreshCw}
+                  onClick={handleBatchAnalyze}
+                >
+                  Retry
+                </Button>
+              )}
             </div>
           )}
 

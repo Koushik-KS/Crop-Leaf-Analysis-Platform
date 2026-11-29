@@ -21,3 +21,34 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
 
 export const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_BATCH_IMAGES = 5;
+
+export const SUPPORTED_LLM_PROVIDERS = [
+  {
+    id: 'google-gemini',
+    name: 'Google Gemini',
+    description: 'Multimodal vision and structured JSON crop intelligence',
+  },
+];
+
+export const SUPPORTED_GEMINI_MODELS = [
+  {
+    id: 'gemini-3.5-flash',
+    label: 'Gemini 3.5 Flash',
+    description: 'Verified primary vision and JSON analysis model',
+  },
+  {
+    id: 'gemini-flash-latest',
+    label: 'Gemini Flash Latest',
+    description: 'Latest Gemini Flash release alias',
+  },
+  {
+    id: 'gemini-2.5-pro',
+    label: 'Gemini 2.5 Pro',
+    description: 'Higher-capacity Gemini Pro reasoning model',
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    label: 'Gemini 2.5 Flash-Lite',
+    description: 'Lightweight Gemini Flash tier',
+  },
+];

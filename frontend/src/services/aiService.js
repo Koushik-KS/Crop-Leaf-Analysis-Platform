@@ -5,7 +5,7 @@ export const validateCropImage = async (file) => {
   formData.append('image', file);
 
   const response = await api.post('/ai/validate-crop', formData, {
-    timeout: 45000,
+    timeout: 75000,
   });
   return response.data;
 };
@@ -14,8 +14,9 @@ export const runDiseaseDetection = async (file) => {
   const formData = new FormData();
   formData.append('image', file);
 
+  // Two sequential Gemini calls (60s each) + Cloudinary + MongoDB persistence
   const response = await api.post('/ai/disease-detection', formData, {
-    timeout: 70000,
+    timeout: 150000,
   });
   return response.data;
 };
@@ -29,8 +30,9 @@ export const runPlantIdentification = async (file) => {
   const formData = new FormData();
   formData.append('image', file);
 
+  // Two sequential Gemini calls (60s each) + Cloudinary + MongoDB persistence
   const response = await api.post('/ai/plant-identification', formData, {
-    timeout: 70000,
+    timeout: 150000,
   });
   return response.data;
 };
@@ -46,8 +48,9 @@ export const runMultiImageAnalysis = async (files) => {
     formData.append('images', file);
   });
 
+  // Up to 5 sequential images (up to 10 Gemini calls + Cloudinary uploads)
   const response = await api.post('/ai/multi-image-analysis', formData, {
-    timeout: 180000,
+    timeout: 360000,
   });
   return response.data;
 };

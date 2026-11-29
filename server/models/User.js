@@ -49,6 +49,31 @@ const userSchema = new mongoose.Schema(
       default: 0,
       select: false,
     },
+    llmSettings: {
+      provider: {
+        type: String,
+        enum: ['google-gemini'],
+        default: 'google-gemini',
+      },
+      model: {
+        type: String,
+        trim: true,
+        default: null,
+      },
+      customGeminiKeyEncrypted: {
+        type: String,
+        default: null,
+        select: false,
+      },
+      customGeminiKeyLast4: {
+        type: String,
+        default: null,
+      },
+      customGeminiKeyUpdatedAt: {
+        type: Date,
+        default: null,
+      },
+    },
   },
   {
     timestamps: true,

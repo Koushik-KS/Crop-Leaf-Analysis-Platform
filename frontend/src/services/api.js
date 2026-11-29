@@ -62,12 +62,20 @@ api.interceptors.response.use(
       onUnauthorizedCallback();
     }
 
+    const isClientTimeout =
+      error.code === 'ECONNABORTED' ||
+      String(error.message || '').toLowerCase().includes('timeout');
+
     const message =
       error.response?.data?.message ||
-      error.message ||
+      (isClientTimeout
+        ? 'The request timed out while waiting for the AI server response. Your uploaded image has been kept so you can retry.'
+        : error.message) ||
       'Unable to reach KisanVision AI server';
     const enrichedError = new Error(message);
     enrichedError.status = error.response?.status;
+    enrichedError.code =
+      error.response?.data?.error?.code || (isClientTimeout ? 'CLIENT_TIMEOUT' : error.code);
     enrichedError.data = error.response?.data;
     return Promise.reject(enrichedError);
   }

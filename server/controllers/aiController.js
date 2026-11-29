@@ -8,20 +8,37 @@ import {
   deleteCloudinaryAssets,
   uploadImageIfConfigured,
 } from '../services/cloudinary/cloudinaryService.js';
+import { resolveEffectiveGeminiConfigForUser } from '../services/settings/settingsService.js';
 import AppError from '../utils/AppError.js';
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
+
+const attachDisconnectAbortSignal = (res) => {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableFinished) {
+      controller.abort();
+    }
+  };
+  res.on('close', onClose);
+  const cleanup = () => res.off('close', onClose);
+  return { abortSignal: controller.signal, cleanup };
+};
 
 /**
  * POST /api/ai/validate-crop
  * Validates an uploaded image through the AI Orchestrator and Crop Validation Agent.
  */
 export const validateCrop = async (req, res, next) => {
+  const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const { buffer, mimeType } = req.validatedImage;
+    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
 
     const result = await orchestrateAIWorkflow(AI_TASKS.CROP_VALIDATION, {
       imageBuffer: buffer,
       mimeType,
+      geminiConfig,
+      abortSignal,
     });
 
     return sendSuccess(res, {
@@ -41,6 +58,8 @@ export const validateCrop = async (req, res, next) => {
     });
   } catch (err) {
     return next(err);
+  } finally {
+    cleanup();
   }
 };
 
@@ -51,13 +70,21 @@ export const validateCrop = async (req, res, next) => {
  */
 export const detectDisease = async (req, res, next) => {
   let uploadedPublicId = null;
+  const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const { buffer, mimeType, size } = req.validatedImage;
+    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
 
     const result = await orchestrateAIWorkflow(AI_TASKS.DISEASE_DETECTION, {
       imageBuffer: buffer,
       mimeType,
+      geminiConfig,
+      abortSignal,
     });
+
+    if (abortSignal.aborted) {
+      return;
+    }
 
     if (!result.executedDiseaseAgent || !result.diseaseAnalysis) {
       return sendSuccess(res, {
@@ -124,6 +151,8 @@ export const detectDisease = async (req, res, next) => {
       await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
     }
     return next(err);
+  } finally {
+    cleanup();
   }
 };
 
@@ -210,13 +239,21 @@ export const getDiseaseAnalysisById = async (req, res, next) => {
  */
 export const identifyPlant = async (req, res, next) => {
   let uploadedPublicId = null;
+  const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const { buffer, mimeType, size } = req.validatedImage;
+    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
 
     const result = await orchestrateAIWorkflow(AI_TASKS.PLANT_IDENTIFICATION, {
       imageBuffer: buffer,
       mimeType,
+      geminiConfig,
+      abortSignal,
     });
+
+    if (abortSignal.aborted) {
+      return;
+    }
 
     if (!result.executedPlantAgent || !result.plantIdentification) {
       return sendSuccess(res, {
@@ -285,6 +322,8 @@ export const identifyPlant = async (req, res, next) => {
       await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
     }
     return next(err);
+  } finally {
+    cleanup();
   }
 };
 
@@ -375,11 +414,19 @@ export const getPlantIdentificationById = async (req, res, next) => {
  */
 export const analyzeBatch = async (req, res, next) => {
   const uploadedPublicIds = [];
+  const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const items = req.validatedBatchImages;
+    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
     const batchResult = await orchestrateAIWorkflow(AI_TASKS.MULTI_IMAGE_ANALYSIS, {
       items,
+      geminiConfig,
+      abortSignal,
     });
+
+    if (abortSignal.aborted) {
+      return;
+    }
 
     const itemsWithStorage = await Promise.all(
       batchResult.items.map(async (item) => {
@@ -462,6 +509,8 @@ export const analyzeBatch = async (req, res, next) => {
       await deleteCloudinaryAssets(uploadedPublicIds).catch(() => {});
     }
     return next(err);
+  } finally {
+    cleanup();
   }
 };
 

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import Topbar from '../components/layout/Topbar';
 import ConfirmModal from '../components/common/ConfirmModal';
+import SystemSettingsModal from '../components/settings/SystemSettingsModal';
 import { ROUTES } from '../utils/constants';
 import { checkBackendHealth } from '../services/healthService';
 import { useToast } from '../context/ToastContext';
@@ -25,37 +26,38 @@ const DashboardLayout = () => {
   const { logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [apiHealth, setApiHealth] = useState({
     status: 'checking',
     message: 'Checking backend health...',
     data: null,
   });
 
-  useEffect(() => {
-    let active = true;
-    const loadHealth = async () => {
-      try {
-        const res = await checkBackendHealth();
-        if (!active) return;
-        setApiHealth({
-          status: 'online',
-          message: res.message,
-          data: res.data,
-        });
-      } catch (err) {
-        if (!active) return;
-        setApiHealth({
-          status: 'offline',
-          message: err.message,
-          data: null,
-        });
-      }
-    };
-    loadHealth();
-    return () => {
-      active = false;
-    };
+  const refreshHealth = useCallback(async () => {
+    setApiHealth((prev) => ({
+      status: 'checking',
+      message: 'Checking backend health...',
+      data: prev.data,
+    }));
+    try {
+      const res = await checkBackendHealth();
+      setApiHealth({
+        status: 'online',
+        message: res.message,
+        data: res.data,
+      });
+    } catch (err) {
+      setApiHealth({
+        status: 'offline',
+        message: err.message,
+        data: null,
+      });
+    }
   }, []);
+
+  useEffect(() => {
+    refreshHealth();
+  }, [refreshHealth]);
 
   const currentTitle = PAGE_TITLES[location.pathname] || 'KisanVision AI';
   const showBack = location.pathname !== ROUTES.HOME;
@@ -81,12 +83,20 @@ const DashboardLayout = () => {
           showBack={showBack}
           onMenuClick={() => setSidebarOpen(true)}
           apiHealth={apiHealth}
+          onApiStatusClick={() => setSettingsModalOpen(true)}
         />
 
         <main className="kv-page-content">
           <Outlet context={{ apiHealth }} />
         </main>
       </div>
+
+      <SystemSettingsModal
+        isOpen={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
+        apiHealth={apiHealth}
+        onRefreshHealth={refreshHealth}
+      />
 
       <ConfirmModal
         isOpen={logoutModalOpen}

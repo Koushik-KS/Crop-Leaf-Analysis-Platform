@@ -188,13 +188,15 @@ const ImageUploader = ({
           className={`kv-dropzone ${isDragging ? 'dragging' : ''}`}
           onDragOver={(e) => {
             e.preventDefault();
-            setIsDragging(true);
+            if (!actionLoading) setIsDragging(true);
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={(e) => {
             e.preventDefault();
             setIsDragging(false);
-            handleIncomingFiles(e.dataTransfer.files);
+            if (!actionLoading) {
+              handleIncomingFiles(e.dataTransfer.files);
+            }
           }}
         >
           <div className="kv-dropzone-icon">
@@ -208,6 +210,7 @@ const ImageUploader = ({
               variant="primary"
               size="sm"
               icon={FiUploadCloud}
+              disabled={actionLoading}
               onClick={() => inputRef.current?.click()}
             >
               {multiple ? 'Choose Images' : 'Choose Image'}
@@ -216,6 +219,7 @@ const ImageUploader = ({
               variant="secondary"
               size="sm"
               icon={FiCamera}
+              disabled={actionLoading}
               onClick={openCamera}
             >
               Open Camera
@@ -246,6 +250,7 @@ const ImageUploader = ({
               variant="ghost"
               size="sm"
               icon={FiTrash2}
+              disabled={actionLoading}
               onClick={() => handleRemoveFile(files[0].id)}
             >
               Remove
@@ -267,7 +272,13 @@ const ImageUploader = ({
             <span style={{ fontSize: 13, fontWeight: 600 }}>
               Selected Images ({files.length} / {maxFiles})
             </span>
-            <Button variant="ghost" size="sm" icon={FiTrash2} onClick={handleClearAll}>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={FiTrash2}
+              disabled={actionLoading}
+              onClick={handleClearAll}
+            >
               Clear All
             </Button>
           </div>
@@ -279,6 +290,7 @@ const ImageUploader = ({
                 <button
                   type="button"
                   className="kv-thumb-remove"
+                  disabled={actionLoading}
                   onClick={() => handleRemoveFile(item.id)}
                   aria-label={`Remove ${item.file.name}`}
                 >

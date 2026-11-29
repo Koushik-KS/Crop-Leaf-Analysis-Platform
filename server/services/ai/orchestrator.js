@@ -29,7 +29,8 @@ const isValidationAccepted = (validation) =>
  * and returns normalized structured responses.
  */
 export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
-  const { imageBuffer, mimeType, items } = payload || {};
+  const { imageBuffer, mimeType, items, geminiConfig, timeoutMs, abortSignal } =
+    payload || {};
   const validateCrop = deps.validateCropAgent || runCropValidationAgent;
   const detectDisease = deps.detectDiseaseAgent || runDiseaseDetectionAgent;
   const identifyPlant = deps.identifyPlantAgent || runPlantIdentificationAgent;
@@ -43,7 +44,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
         'INVALID_ORCHESTRATOR_INPUT'
       );
     }
-    return validateCrop({ imageBuffer, mimeType });
+    return validateCrop({ imageBuffer, mimeType, geminiConfig, timeoutMs, abortSignal });
   }
 
   if (taskType === AI_TASKS.DISEASE_DETECTION) {
@@ -56,7 +57,13 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
     }
 
     // Step 1: Always validate crop eligibility and image clarity first
-    const validation = await validateCrop({ imageBuffer, mimeType });
+    const validation = await validateCrop({
+      imageBuffer,
+      mimeType,
+      geminiConfig,
+      timeoutMs,
+      abortSignal,
+    });
 
     if (!isValidationAccepted(validation)) {
       return {
@@ -71,6 +78,9 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       imageBuffer,
       mimeType,
       crop: validation.crop,
+      geminiConfig,
+      timeoutMs,
+      abortSignal,
     });
 
     return {
@@ -90,7 +100,13 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
     }
 
     // Step 1: Always validate crop eligibility and image clarity first
-    const validation = await validateCrop({ imageBuffer, mimeType });
+    const validation = await validateCrop({
+      imageBuffer,
+      mimeType,
+      geminiConfig,
+      timeoutMs,
+      abortSignal,
+    });
 
     if (!isValidationAccepted(validation)) {
       return {
@@ -105,6 +121,9 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       imageBuffer,
       mimeType,
       crop: validation.crop,
+      geminiConfig,
+      timeoutMs,
+      abortSignal,
     });
 
     return {
@@ -118,7 +137,11 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
     return runMultiImageAgent({
       items,
       runSingleImageAnalysis: (singlePayload) =>
-        orchestrateAIWorkflow(AI_TASKS.DISEASE_DETECTION, singlePayload, deps),
+        orchestrateAIWorkflow(
+          AI_TASKS.DISEASE_DETECTION,
+          { ...singlePayload, geminiConfig, timeoutMs, abortSignal },
+          deps
+        ),
     });
   }
 

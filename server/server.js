@@ -15,6 +15,10 @@ const startServer = async () => {
     server = app.listen(env.port, () => {
       console.log(`KisanVision AI server listening on port ${env.port} (${env.nodeEnv})`);
     });
+    // Allow sufficient request lifetime for sequential single and multi-image AI workflows
+    server.requestTimeout = 370000;
+    server.headersTimeout = 65000;
+    server.keepAliveTimeout = 65000;
   } catch (err) {
     console.error('Failed to start KisanVision AI server:', err.message);
     process.exit(1);

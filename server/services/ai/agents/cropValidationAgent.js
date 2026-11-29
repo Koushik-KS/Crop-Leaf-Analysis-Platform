@@ -12,7 +12,13 @@ import {
  * Crop Validation Agent:
  * Determines if an image depicts a clear, identifiable plant from the 5 supported crops.
  */
-export const runCropValidationAgent = async ({ imageBuffer, mimeType }) => {
+export const runCropValidationAgent = async ({
+  imageBuffer,
+  mimeType,
+  geminiConfig = {},
+  timeoutMs,
+  abortSignal,
+}) => {
   const rawResult = await generateStructuredVisionJSON({
     imageBuffer,
     mimeType,
@@ -20,6 +26,11 @@ export const runCropValidationAgent = async ({ imageBuffer, mimeType }) => {
     userPrompt: CROP_VALIDATION_USER_PROMPT,
     responseSchema: CROP_VALIDATION_GEMINI_SCHEMA,
     temperature: 0.1,
+    apiKey: geminiConfig.apiKey,
+    model: geminiConfig.model,
+    timeoutMs,
+    stageName: 'Crop Validation',
+    abortSignal,
   });
 
   return validateCropValidationResponse(rawResult);

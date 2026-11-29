@@ -12,7 +12,14 @@ import {
  * Plant Identification Agent:
  * Identifies botanical details for a crop image already verified as VALID by CropValidationAgent.
  */
-export const runPlantIdentificationAgent = async ({ imageBuffer, mimeType, crop }) => {
+export const runPlantIdentificationAgent = async ({
+  imageBuffer,
+  mimeType,
+  crop,
+  geminiConfig = {},
+  timeoutMs,
+  abortSignal,
+}) => {
   const rawResult = await generateStructuredVisionJSON({
     imageBuffer,
     mimeType,
@@ -20,6 +27,11 @@ export const runPlantIdentificationAgent = async ({ imageBuffer, mimeType, crop 
     userPrompt: buildPlantIdentificationUserPrompt(crop),
     responseSchema: PLANT_IDENTIFICATION_GEMINI_SCHEMA,
     temperature: 0.15,
+    apiKey: geminiConfig.apiKey,
+    model: geminiConfig.model,
+    timeoutMs,
+    stageName: 'Plant Identification',
+    abortSignal,
   });
 
   return validatePlantIdentificationResponse(rawResult, crop);

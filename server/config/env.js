@@ -20,11 +20,13 @@ const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
-  geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS) || 30000,
+  geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS) || 60000,
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || '',
   weatherApiKey: process.env.WEATHER_API_KEY || '',
+  settingsEncryptionKey:
+    process.env.SETTINGS_ENCRYPTION_KEY || process.env.ENCRYPTION_KEY || '',
 };
 
 export default env;

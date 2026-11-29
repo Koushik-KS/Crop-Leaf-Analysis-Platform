@@ -1,25 +1,37 @@
+import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import env from '../../config/env.js';
 import AppError from '../../utils/AppError.js';
 
-let cachedClient = null;
-let cachedKey = '';
+const clientCache = new Map();
 
-const getGeminiClient = () => {
-  if (!env.geminiApiKey) {
+const getClientForKey = (apiKeyOverride) => {
+  const effectiveKey =
+    typeof apiKeyOverride === 'string' && apiKeyOverride.trim()
+      ? apiKeyOverride.trim()
+      : env.geminiApiKey;
+
+  if (!effectiveKey) {
     throw new AppError(
-      'AI analysis service is not configured on the server.',
+      'AI analysis service is not configured. Configure server GEMINI_API_KEY or save a personal Gemini API key.',
       503,
       'AI_NOT_CONFIGURED'
     );
   }
 
-  if (!cachedClient || cachedKey !== env.geminiApiKey) {
-    cachedClient = new GoogleGenAI({ apiKey: env.geminiApiKey });
-    cachedKey = env.geminiApiKey;
+  const keyDigest = crypto.createHash('sha256').update(effectiveKey).digest('hex');
+  if (!clientCache.has(keyDigest)) {
+    if (clientCache.size >= 50) {
+      const oldestKey = clientCache.keys().next().value;
+      clientCache.delete(oldestKey);
+    }
+    clientCache.set(keyDigest, new GoogleGenAI({ apiKey: effectiveKey }));
   }
 
-  return cachedClient;
+  return {
+    client: clientCache.get(keyDigest),
+    effectiveKey,
+  };
 };
 
 const stripJsonCodeFence = (rawText) => {
@@ -33,50 +45,44 @@ const stripJsonCodeFence = (rawText) => {
   return trimmed;
 };
 
-const sanitizeProviderMessage = (rawMessage) => {
+const sanitizeProviderMessage = (rawMessage, effectiveKey = '') => {
   let msg = String(rawMessage || '')
     .replace(/AIza[0-9A-Za-z_-]+/g, '[REDACTED_KEY]')
     .replace(/AQ\.[0-9A-Za-z_.-]+/g, '[REDACTED_KEY]')
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]');
 
-  if (env.geminiApiKey && msg.includes(env.geminiApiKey)) {
-    msg = msg.split(env.geminiApiKey).join('[REDACTED_KEY]');
+  for (const candidate of [env.geminiApiKey, effectiveKey]) {
+    if (candidate && msg.includes(candidate)) {
+      msg = msg.split(candidate).join('[REDACTED_KEY]');
+    }
   }
   return msg;
 };
 
-const logDevGeminiDiagnostic = (err) => {
+const logDevGeminiDiagnostic = (err, modelName, effectiveKey) => {
   if (env.nodeEnv !== 'development') return;
   const status = err?.status || err?.statusCode || 'N/A';
   const name = err?.name || 'Error';
-  const safeMsg = sanitizeProviderMessage(err?.message);
+  const safeMsg = sanitizeProviderMessage(err?.message, effectiveKey);
   console.error(
-    `[GeminiService Error] model=${env.geminiModel} name=${name} status=${status} message=${safeMsg}`
+    `[GeminiService Error] model=${modelName} name=${name} status=${status} message=${safeMsg}`
   );
 };
 
-const mapGeminiError = (err) => {
+const mapGeminiError = (
+  err,
+  modelName = env.geminiModel,
+  effectiveKey = '',
+  stageName = 'AI image analysis'
+) => {
   if (err instanceof AppError) {
     return err;
   }
 
-  logDevGeminiDiagnostic(err);
+  logDevGeminiDiagnostic(err, modelName, effectiveKey);
 
   const status = err?.status || err?.statusCode || 0;
   const msg = String(err?.message || '').toLowerCase();
-
-  if (
-    status === 404 ||
-    msg.includes('not_found') ||
-    msg.includes('no longer available') ||
-    msg.includes('not found for api version')
-  ) {
-    return new AppError(
-      `Configured Gemini model "${env.geminiModel}" is unavailable. Update GEMINI_MODEL to a supported model such as gemini-3.5-flash.`,
-      502,
-      'AI_MODEL_UNAVAILABLE'
-    );
-  }
 
   if (
     status === 401 ||
@@ -86,9 +92,22 @@ const mapGeminiError = (err) => {
     msg.includes('permission_denied')
   ) {
     return new AppError(
-      'AI provider authentication failed. Please contact the administrator.',
+      'Gemini API authentication failed. Verify that your Gemini API key is valid and active.',
       502,
       'AI_AUTH_ERROR'
+    );
+  }
+
+  if (
+    status === 404 ||
+    msg.includes('not_found') ||
+    msg.includes('no longer available') ||
+    msg.includes('not found for api version')
+  ) {
+    return new AppError(
+      `Configured Gemini model "${modelName}" is unavailable. Select a supported Gemini model in Settings.`,
+      502,
+      'AI_MODEL_UNAVAILABLE'
     );
   }
 
@@ -107,7 +126,7 @@ const mapGeminiError = (err) => {
 
   if (err?.name === 'AbortError' || msg.includes('timed out') || msg.includes('timeout')) {
     return new AppError(
-      'AI analysis timed out. Please try again with a smaller or clearer image.',
+      `${stageName} timed out waiting for the Gemini model. Please retry without changing your image.`,
       504,
       'AI_TIMEOUT'
     );
@@ -138,28 +157,23 @@ const mapGeminiError = (err) => {
 };
 
 /**
- * Execute a structured-JSON multimodal Gemini call with timeout and safe error handling.
+ * Lightweight metadata check against real Gemini API without generating tokens/quota waste.
  */
-export const generateStructuredVisionJSON = async ({
-  imageBuffer,
-  mimeType,
-  systemInstruction,
-  userPrompt,
-  responseSchema,
-  temperature = 0.1,
-}) => {
-  const ai = getGeminiClient();
-  const base64Image = imageBuffer.toString('base64');
-  const timeoutMs = env.geminiTimeoutMs || 30000;
+export const testGeminiConnection = async ({
+  apiKey,
+  model,
+  timeoutMs = 12000,
+} = {}) => {
+  const effectiveModel = model || env.geminiModel || 'gemini-3.5-flash';
+  const { client, effectiveKey } = getClientForKey(apiKey);
+  const startedAt = Date.now();
 
-  const controller = new AbortController();
   let timeoutId;
   const timeoutPromise = new Promise((_, reject) => {
     timeoutId = setTimeout(() => {
-      controller.abort();
       reject(
         new AppError(
-          'AI analysis timed out. Please try again.',
+          'Gemini key verification timed out. Check network connectivity and try again.',
           504,
           'AI_TIMEOUT'
         )
@@ -168,9 +182,82 @@ export const generateStructuredVisionJSON = async ({
   });
 
   try {
+    const modelMeta = await Promise.race([
+      client.models.get({ model: effectiveModel }),
+      timeoutPromise,
+    ]);
+
+    return {
+      connected: true,
+      model: modelMeta?.name?.replace(/^models\//, '') || effectiveModel,
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch (err) {
+    throw mapGeminiError(err, effectiveModel, effectiveKey);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
+/**
+ * Execute a structured-JSON multimodal Gemini call with timeout, safe error mapping,
+ * and per-user isolated API key & model resolution.
+ */
+export const generateStructuredVisionJSON = async ({
+  imageBuffer,
+  mimeType,
+  systemInstruction,
+  userPrompt,
+  responseSchema,
+  temperature = 0.1,
+  apiKey,
+  model,
+  timeoutMs: timeoutOverride,
+  stageName = 'AI image analysis',
+  abortSignal,
+}) => {
+  const effectiveModel = model || env.geminiModel || 'gemini-3.5-flash';
+  const { client, effectiveKey } = getClientForKey(apiKey);
+  const base64Image = imageBuffer.toString('base64');
+  const timeoutMs =
+    typeof timeoutOverride === 'number' && timeoutOverride > 0
+      ? timeoutOverride
+      : env.geminiTimeoutMs || 60000;
+
+  if (abortSignal?.aborted) {
+    throw new AppError('Request was canceled before AI execution.', 499, 'REQUEST_ABORTED');
+  }
+
+  const controller = new AbortController();
+  let timeoutId;
+  let onExternalAbort;
+
+  const abortPromise = new Promise((_, reject) => {
+    timeoutId = setTimeout(() => {
+      controller.abort();
+      reject(
+        new AppError(
+          `${stageName} timed out after ${Math.round(timeoutMs / 1000)}s waiting for the Gemini model. Please retry.`,
+          504,
+          'AI_TIMEOUT'
+        )
+      );
+    }, timeoutMs);
+
+    if (abortSignal) {
+      onExternalAbort = () => {
+        clearTimeout(timeoutId);
+        controller.abort();
+        reject(new AppError('Client disconnected before AI analysis finished.', 499, 'REQUEST_ABORTED'));
+      };
+      abortSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  });
+
+  try {
     const response = await Promise.race([
-      ai.models.generateContent({
-        model: env.geminiModel || 'gemini-3.5-flash',
+      client.models.generateContent({
+        model: effectiveModel,
         contents: [
           {
             inlineData: {
@@ -190,7 +277,7 @@ export const generateStructuredVisionJSON = async ({
           temperature,
         },
       }),
-      timeoutPromise,
+      abortPromise,
     ]);
 
     const rawText = response?.text;
@@ -212,8 +299,11 @@ export const generateStructuredVisionJSON = async ({
       );
     }
   } catch (err) {
-    throw mapGeminiError(err);
+    throw mapGeminiError(err, effectiveModel, effectiveKey, stageName);
   } finally {
     clearTimeout(timeoutId);
+    if (abortSignal && onExternalAbort) {
+      abortSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 };

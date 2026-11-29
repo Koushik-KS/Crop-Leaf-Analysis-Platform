@@ -224,6 +224,16 @@
   color: var(--kv-text-secondary);
 }
 
+.kv-api-pill-btn {
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.kv-api-pill-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--kv-shadow-xs);
+  border-color: var(--kv-primary);
+}
+
 .kv-api-pill.online {
   background-color: var(--kv-success-bg);
   border-color: #bbf7d0;

@@ -11,7 +11,7 @@ import {
 import { ROUTES } from '../../utils/constants';
 import { useAuth } from '../../context/AuthContext';
 
-const Topbar = ({ title, showBack, onMenuClick, apiHealth }) => {
+const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
@@ -50,9 +50,12 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth }) => {
       </div>
 
       <div className="kv-topbar-right">
-        <div
-          className={`kv-api-pill ${isOnline ? 'online' : isChecking ? '' : 'offline'}`}
-          title={apiHealth?.message || 'Backend connection status'}
+        <button
+          type="button"
+          className={`kv-api-pill kv-api-pill-btn ${isOnline ? 'online' : isChecking ? '' : 'offline'}`}
+          title="Open System & LLM Settings"
+          aria-label="Open System & LLM Settings"
+          onClick={onApiStatusClick}
         >
           {isOnline ? (
             <FiCheckCircle size={14} />
@@ -65,10 +68,10 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth }) => {
             {isOnline
               ? 'API Connected'
               : isChecking
-                ? 'Checking API...'
-                : 'API Offline'}
+                ? 'Checking...'
+                : 'API Disconnected'}
           </span>
-        </div>
+        </button>
 
         <button
           type="button"

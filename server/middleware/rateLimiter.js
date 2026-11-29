@@ -94,3 +94,22 @@ export const analyticsRateLimiter = rateLimit({
     });
   },
 });
+
+/**
+ * Rate limiter for authenticated System & LLM Settings endpoints.
+ */
+export const settingsRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    return res.status(429).json({
+      success: false,
+      message: 'Too many settings or key test requests. Please wait briefly and try again.',
+      error: {
+        code: 'SETTINGS_RATE_LIMIT_EXCEEDED',
+      },
+    });
+  },
+});

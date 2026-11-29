@@ -4,9 +4,13 @@ import env from '../../config/env.js';
 import AppError from '../../utils/AppError.js';
 
 const DEFAULT_CLOUDINARY_TIMEOUT_MS = 25000;
+const PING_CACHE_TTL_MS = 30000;
 const BASE_FOLDER = 'kisanvision';
 
 let configuredSignature = null;
+let cachedPingResult = null;
+let cachedPingSignature = null;
+let cachedPingAt = 0;
 
 /**
  * Checks whether all required Cloudinary credentials are present in server env.
@@ -55,6 +59,97 @@ export const getCloudinaryStatus = () => ({
   hasApiSecret: Boolean(env.cloudinaryApiSecret),
   rootFolder: BASE_FOLDER,
 });
+
+/**
+ * Verifies real Cloudinary API connectivity using an authenticated Admin ping request
+ * (no test image upload). Caches briefly unless forceRefresh is true to avoid extra calls.
+ */
+export const verifyCloudinaryConnection = async (
+  { forceRefresh = false, timeoutMs = 8000 } = {},
+  deps = {}
+) => {
+  if (!isCloudinaryConfigured() && !deps.cloudinaryClient) {
+    return {
+      configured: false,
+      connected: false,
+      status: 'NOT_CONFIGURED',
+      message: 'Cloudinary credentials are not configured.',
+      latencyMs: null,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  const currentSignature = `${env.cloudinaryCloudName}:${env.cloudinaryApiKey?.slice(0, 4)}:${env.cloudinaryApiSecret?.length}`;
+  if (
+    !forceRefresh &&
+    !deps.cloudinaryClient &&
+    cachedPingResult &&
+    cachedPingSignature === currentSignature &&
+    Date.now() - cachedPingAt < PING_CACHE_TTL_MS
+  ) {
+    return cachedPingResult;
+  }
+
+  const client = deps.cloudinaryClient || getConfiguredClient();
+  const startedAt = Date.now();
+  let timer;
+
+  try {
+    const pingResponse = await Promise.race([
+      client.api.ping(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new AppError('Cloudinary ping timed out.', 504, 'CLOUDINARY_TIMEOUT'));
+        }, timeoutMs);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    const isOk = pingResponse?.status === 'ok';
+    const result = {
+      configured: true,
+      connected: isOk,
+      status: isOk ? 'CONNECTED' : 'DISCONNECTED',
+      message: isOk
+        ? 'Cloudinary storage verified via authenticated API ping.'
+        : 'Cloudinary verification returned an unexpected response.',
+      latencyMs: Date.now() - startedAt,
+      checkedAt: new Date().toISOString(),
+    };
+
+    if (!deps.cloudinaryClient) {
+      cachedPingResult = result;
+      cachedPingSignature = currentSignature;
+      cachedPingAt = Date.now();
+    }
+    return result;
+  } catch (err) {
+    clearTimeout(timer);
+    const httpCode = err?.http_code || err?.error?.http_code;
+    const safeMsg =
+      httpCode === 401 || httpCode === 403
+        ? 'Cloudinary authentication failed. Verify cloud name, API key, and API secret.'
+        : err?.code === 'CLOUDINARY_TIMEOUT'
+          ? 'Cloudinary connection check timed out.'
+          : `Cloudinary verification failed: ${scrubCloudinaryError(err)}`;
+
+    const failureResult = {
+      configured: true,
+      connected: false,
+      status: 'DISCONNECTED',
+      message: safeMsg,
+      latencyMs: Date.now() - startedAt,
+      checkedAt: new Date().toISOString(),
+    };
+
+    if (!deps.cloudinaryClient) {
+      cachedPingResult = failureResult;
+      cachedPingSignature = currentSignature;
+      cachedPingAt = Date.now();
+    }
+    return failureResult;
+  }
+};
 
 const sanitizeFolderSegment = (segment, fallback = 'general') => {
   const cleaned = String(segment || '')
