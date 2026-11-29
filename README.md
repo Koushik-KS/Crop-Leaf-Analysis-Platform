@@ -1,57 +1,65 @@
 # KisanVision AI
 
-Agentic AI Agricultural Intelligence Platform built for five strictly supported crops:
+**Agentic AI Agricultural Intelligence Platform**
 
-- Coffee
-- Black Pepper
-- Ginger
-- Cardamom
-- Arecanut
+KisanVision AI is an AI-powered agricultural platform that helps users detect crop diseases, identify plants, analyze multiple crop images, and receive weather-based agricultural recommendations using AI.
+
+## Features
+
+- **Disease Detection** – Identify crop diseases and provide severity analysis and management recommendations.
+- **Plant Identification** – Identify supported crops and provide botanical information.
+- **Multi-Image Analysis** – Analyze up to five images in a single batch.
+- **Weather Intelligence** – Real-time weather, forecasts, and crop recommendations.
+- **History & Analytics** – Track previous analyses, crop statistics, and activity.
+- **User Profile** – Manage account details and preferences.
+- **System & LLM Settings** – Monitor system status and manage personal Gemini API keys.
+
+## Supported Crops
+
+Coffee · Black Pepper · Ginger · Cardamom · Arecanut
 
 ## Tech Stack
 
-- **Frontend:** React, Vite, JavaScript, React Router, Axios, Recharts, React Icons (`react-icons/fi`)
-- **Backend:** Node.js, Express.js, Mongoose, JWT + bcryptjs, Helmet, Rate Limiting, Multer
-- **Database & Storage:** MongoDB Atlas & Cloudinary (`cloudinary` v2)
-- **AI & Weather:** Google Gemini API (`@google/genai` Agentic Orchestrator) & Open-Meteo / OpenWeatherMap weather integration
+- **Frontend:** React, Vite, JavaScript
+- **Backend:** Node.js, Express.js
+- **Database:** MongoDB Atlas
+- **AI:** Google Gemini API
+- **Image Storage:** Cloudinary
+- **Weather:** Open-Meteo / OpenWeatherMap
 
-## Project Structure
+## Installation
 
-```text
-KisanVision/
-├── frontend/               # React + Vite client application (Vercel-ready)
-├── server/                 # Express REST API & Agentic AI backend (Render-ready)
-├── .gitignore
-├── package.json
-└── README.md
+```bash
+git clone https://github.com/Koushik-KS/KisanVision.git
+cd KisanVision
+npm run install:all
 ```
 
-## Local Setup
+Configure environment variables using the `.env.example` files.
 
-1. Install dependencies:
-   ```bash
-   npm run install:all
-   ```
-2. Copy environment templates and populate your own credentials:
-   - `server/.env.example` -> `server/.env`
-   - `frontend/.env.example` -> `frontend/.env`
-3. Run development servers:
-   ```bash
-   npm run dev:server
-   npm run dev:frontend
-   ```
-4. Verify backend health:
-   `GET http://localhost:5000/api/health`
+### Run the application
 
-## Deployment Readiness
+```bash
+npm run dev:server
+npm run dev:frontend
+```
 
-- **Backend (Render):**
-  - Root directory: `server`
-  - Build command: `npm install`
-  - Start command: `npm start`
-  - Health check path: `/api/health`
-- **Frontend (Vercel):**
-  - Root directory: `frontend`
-  - Build command: `npm run build`
-  - Output directory: `dist`
-  - Environment variable: `VITE_API_BASE_URL=https://<your-render-service>.onrender.com/api`
+Frontend: `http://localhost:5173`
+
+Backend: `http://localhost:5000`
+
+## Deployment
+
+- Frontend: Vercel
+- Backend: Render
+- Database: MongoDB Atlas
+
+## Author
+
+**Koushik KS Shetty**
+
+GitHub: [Koushik-KS](https://github.com/Koushik-KS)
+
+---
+
+*Built with AI to support smarter agricultural decision-making.*
