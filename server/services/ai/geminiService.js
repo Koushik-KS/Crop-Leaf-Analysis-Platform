@@ -34,9 +34,15 @@ const stripJsonCodeFence = (rawText) => {
 };
 
 const sanitizeProviderMessage = (rawMessage) => {
-  return String(rawMessage || '')
+  let msg = String(rawMessage || '')
     .replace(/AIza[0-9A-Za-z_-]+/g, '[REDACTED_KEY]')
+    .replace(/AQ\.[0-9A-Za-z_.-]+/g, '[REDACTED_KEY]')
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]');
+
+  if (env.geminiApiKey && msg.includes(env.geminiApiKey)) {
+    msg = msg.split(env.geminiApiKey).join('[REDACTED_KEY]');
+  }
+  return msg;
 };
 
 const logDevGeminiDiagnostic = (err) => {

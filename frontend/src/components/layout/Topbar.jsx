@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FiArrowLeft,
@@ -13,6 +14,11 @@ import { useAuth } from '../../context/AuthContext';
 const Topbar = ({ title, showBack, onMenuClick, apiHealth }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarLoadFailed(false);
+  }, [user?.avatar]);
 
   const isOnline = apiHealth?.status === 'online';
   const isChecking = apiHealth?.status === 'checking';
@@ -68,19 +74,21 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth }) => {
           type="button"
           className="kv-user-chip"
           onClick={() => navigate(ROUTES.PROFILE)}
+          aria-label="Open user profile"
         >
           <span className="kv-user-avatar-sm">
-            {user?.avatar ? (
+            {user?.avatar && !avatarLoadFailed ? (
               <img
                 src={user.avatar}
-                alt={user.name}
+                alt={user.name || 'User avatar'}
                 style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }}
+                onError={() => setAvatarLoadFailed(true)}
               />
             ) : (
               <FiUser size={15} />
             )}
           </span>
-          <span>{user?.name || 'Profile'}</span>
+          <span className="kv-user-chip-name">{user?.name || 'Profile'}</span>
         </button>
       </div>
     </header>

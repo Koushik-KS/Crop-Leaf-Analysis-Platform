@@ -12,6 +12,13 @@ export const validateImageFile = (file) => {
     };
   }
 
+  if (file.size === 0) {
+    return {
+      valid: false,
+      error: `File "${file.name}" is empty (0 bytes). Please upload a valid image.`,
+    };
+  }
+
   if (file.size > MAX_IMAGE_SIZE_BYTES) {
     return {
       valid: false,

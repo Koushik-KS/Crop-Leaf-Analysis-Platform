@@ -45,6 +45,19 @@ const ImageUploader = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (!cameraOpen) return undefined;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        stopCameraStream();
+        setCameraOpen(false);
+        setCameraError('');
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [cameraOpen]);
+
   const handleIncomingFiles = (incomingList) => {
     setValidationError('');
     const incoming = Array.from(incomingList || []);

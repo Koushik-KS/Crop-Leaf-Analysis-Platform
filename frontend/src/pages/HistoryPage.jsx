@@ -993,6 +993,7 @@ const HistoryPage = () => {
           title="Permanently Delete Record?"
           message={`This will permanently delete "${deleteTarget?.title}" from MongoDB and remove its stored image(s) from Cloudinary. This cannot be undone.`}
           confirmLabel={deleting ? 'Deleting...' : 'Delete Permanently'}
+          confirmLoading={deleting}
           onConfirm={handleConfirmDelete}
           onCancel={() => !deleting && setDeleteTarget(null)}
         />
@@ -1283,6 +1284,7 @@ const HistoryPage = () => {
         title="Permanently Delete Record?"
         message={`This will permanently delete "${deleteTarget?.title}" from MongoDB and remove its stored image(s) from Cloudinary. This action cannot be undone.`}
         confirmLabel={deleting ? 'Deleting...' : 'Delete Permanently'}
+        confirmLoading={deleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => !deleting && setDeleteTarget(null)}
       />

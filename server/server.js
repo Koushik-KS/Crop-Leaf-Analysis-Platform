@@ -6,6 +6,10 @@ let server;
 
 const startServer = async () => {
   try {
+    if (!env.jwtSecret) {
+      throw new Error('JWT_SECRET is not configured in server environment variables.');
+    }
+
     await connectDatabase();
 
     server = app.listen(env.port, () => {
@@ -17,10 +21,25 @@ const startServer = async () => {
   }
 };
 
+const shutdownGracefully = (signal) => {
+  console.log(`Received ${signal}. Shutting down KisanVision AI server...`);
+  if (server) {
+    server.close(async () => {
+      await disconnectDatabase();
+      process.exit(0);
+    });
+  } else {
+    process.exit(0);
+  }
+};
+
 startServer();
 
+process.on('SIGTERM', () => shutdownGracefully('SIGTERM'));
+process.on('SIGINT', () => shutdownGracefully('SIGINT'));
+
 process.on('unhandledRejection', (reason) => {
-  console.error('Unhandled Promise Rejection:', reason);
+  console.error('Unhandled Promise Rejection:', reason?.message || reason);
   if (server) {
     server.close(async () => {
       await disconnectDatabase();

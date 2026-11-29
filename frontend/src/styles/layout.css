@@ -247,6 +247,13 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--kv-text);
+  max-width: 190px;
+}
+
+.kv-user-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .kv-user-avatar-sm {
