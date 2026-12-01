@@ -41,16 +41,18 @@ import Button from '../components/common/Button';
 import Card from '../components/common/Card';
 import EmptyState from '../components/common/EmptyState';
 import StatCard from '../components/common/StatCard';
+import LanguageSelector from '../components/common/LanguageSelector';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { fetchProfileAnalyticsSummary } from '../services/analyticsService';
 import { ROUTES } from '../utils/constants';
 
 const SETTINGS_SECTIONS = [
-  { id: 'profile', label: 'My Profile', icon: FiUser },
-  { id: 'activities', label: 'My Activities', icon: FiActivity },
-  { id: 'password', label: 'Change Password', icon: FiLock },
-  { id: 'language', label: 'Language', icon: FiGlobe },
+  { id: 'profile', labelKey: 'profile.editProfileTab', icon: FiUser },
+  { id: 'activities', labelKey: 'profile.activitiesTab', icon: FiActivity },
+  { id: 'password', labelKey: 'profile.passwordTab', icon: FiLock },
+  { id: 'language', labelKey: 'profile.languageTab', icon: FiGlobe },
 ];
 
 const HEALTH_COLORS = {
@@ -59,22 +61,22 @@ const HEALTH_COLORS = {
   Uncertain: '#d97706',
 };
 
-const formatJoinDate = (isoDate) => {
-  if (!isoDate) return 'Unavailable';
+const formatJoinDate = (isoDate, locale = 'en-IN', fallback = 'Unavailable') => {
+  if (!isoDate) return fallback;
   const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return 'Unavailable';
-  return parsed.toLocaleDateString('en-IN', {
+  if (Number.isNaN(parsed.getTime())) return fallback;
+  return parsed.toLocaleDateString(locale, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   });
 };
 
-const formatDateTime = (isoDate) => {
-  if (!isoDate) return 'Unavailable';
+const formatDateTime = (isoDate, locale = 'en-IN', fallback = 'Unavailable') => {
+  if (!isoDate) return fallback;
   const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return 'Unavailable';
-  return parsed.toLocaleString('en-IN', {
+  if (Number.isNaN(parsed.getTime())) return fallback;
+  return parsed.toLocaleString(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
@@ -83,6 +85,7 @@ const formatDateTime = (isoDate) => {
 const ProfilePage = () => {
   const { showToast } = useToast();
   const { user, updateProfile, changePassword } = useAuth();
+  const { t, tCrop, tStatus, locale } = useLanguage();
   const [activeSection, setActiveSection] = useState('profile');
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
 
@@ -146,7 +149,7 @@ const ProfilePage = () => {
     const trimmedAvatar = avatar.trim();
 
     if (trimmedName.length < 2) {
-      setProfileError('Name must be at least 2 characters.');
+      setProfileError(t('profile.nameMinError'));
       return;
     }
 
@@ -182,9 +185,9 @@ const ProfilePage = () => {
         avatar: trimmedAvatar,
       });
       setAvatarLoadFailed(false);
-      showToast('Profile updated successfully.', 'success');
+      showToast(t('profile.profileSavedSuccess'), 'success');
     } catch (err) {
-      setProfileError(err.message || 'Failed to update profile.');
+      setProfileError(err.message || t('profile.profileSaveError'));
     } finally {
       setSavingProfile(false);
     }
@@ -195,22 +198,22 @@ const ProfilePage = () => {
     setPasswordError('');
 
     if (!currentPassword || !newPassword || !confirmNewPassword) {
-      setPasswordError('All password fields are required.');
+      setPasswordError(t('profile.pwAllRequired'));
       return;
     }
 
     if (newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters.');
+      setPasswordError(t('auth.passwordTooShort'));
       return;
     }
 
     if (newPassword !== confirmNewPassword) {
-      setPasswordError('New passwords do not match.');
+      setPasswordError(t('auth.passwordsMismatch'));
       return;
     }
 
     if (currentPassword === newPassword) {
-      setPasswordError('New password must be different from your current password.');
+      setPasswordError(t('profile.pwDifferentError'));
       return;
     }
 
@@ -223,9 +226,9 @@ const ProfilePage = () => {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
-      showToast('Password updated successfully.', 'success');
+      showToast(t('profile.pwSuccess'), 'success');
     } catch (err) {
-      setPasswordError(err.message || 'Failed to update password.');
+      setPasswordError(err.message || t('profile.pwError'));
     } finally {
       setSavingPassword(false);
     }
@@ -300,27 +303,27 @@ const ProfilePage = () => {
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <FiMail size={14} /> Email
+                  <FiMail size={14} /> {t('auth.emailLabel')}
                 </span>
                 <span style={{ color: 'var(--kv-text)', fontWeight: 500 }}>{user?.email}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <FiPhone size={14} /> Phone
+                  <FiPhone size={14} /> {t('profile.phoneLabel')}
                 </span>
-                <span>{user?.phone || 'Not provided'}</span>
+                <span>{user?.phone || t('profile.noPhone')}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <FiMapPin size={14} /> Location
+                  <FiMapPin size={14} /> {t('profile.locationLabel')}
                 </span>
-                <span>{user?.location || 'Not provided'}</span>
+                <span>{user?.location || t('profile.noLocation')}</span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <FiCalendar size={14} /> Joined on
+                  <FiCalendar size={14} /> {t('common.createdAt')}
                 </span>
-                <span>{formatJoinDate(user?.createdAt)}</span>
+                <span>{formatJoinDate(user?.createdAt, locale, t('common.unavailable'))}</span>
               </div>
             </div>
 
@@ -337,7 +340,7 @@ const ProfilePage = () => {
                   >
                     <span className="kv-settings-left">
                       <Icon size={16} />
-                      <span>{section.label}</span>
+                      <span>{t(section.labelKey)}</span>
                     </span>
                     <FiChevronRight size={16} />
                   </button>
@@ -365,27 +368,27 @@ const ProfilePage = () => {
                 onClick={loadAnalytics}
                 loading={loadingAnalytics}
               >
-                Retry
+                {t('common.retry')}
               </Button>
             </div>
           )}
 
           <section className="kv-grid-4" aria-label="Activity Overview">
-            <StatCard label="Total Analyses" value={overview.totalAnalyses} icon={FiClock} tone="green" />
+            <StatCard label={t('profile.totalAnalyses')} value={overview.totalAnalyses} icon={FiClock} tone="green" />
             <StatCard
-              label="Diseased Results"
+              label={t('profile.diseasedResults')}
               value={overview.diseasedDetections}
               icon={FiAlertTriangle}
               tone="red"
             />
             <StatCard
-              label="Healthy Results"
+              label={t('profile.healthyResults')}
               value={overview.healthyDetections}
               icon={FiCheckCircle}
               tone="green"
             />
             <StatCard
-              label="Plant Identifications"
+              label={t('profile.plantIds')}
               value={overview.plantIdentifications}
               icon={FiSearch}
               tone="blue"
@@ -394,8 +397,8 @@ const ProfilePage = () => {
 
           {activeSection === 'profile' && (
             <Card
-              title="My Profile"
-              subtitle="Update your name, phone number, farm location, or optional avatar URL."
+              title={t('profile.editProfileTitle')}
+              subtitle={t('profile.editProfileSub')}
               icon={FiUser}
             >
               {profileError && (
@@ -409,7 +412,7 @@ const ProfilePage = () => {
                 <div className="kv-grid-2">
                   <div className="kv-form-field">
                     <label htmlFor="profile-name" className="kv-form-label">
-                      Full Name
+                      {t('profile.fullNameLabel')}
                     </label>
                     <input
                       id="profile-name"
@@ -423,7 +426,7 @@ const ProfilePage = () => {
 
                   <div className="kv-form-field">
                     <label htmlFor="profile-email" className="kv-form-label">
-                      Email Address (Read-only)
+                      {t('profile.emailLabel')}
                     </label>
                     <input
                       id="profile-email"
@@ -436,13 +439,13 @@ const ProfilePage = () => {
 
                   <div className="kv-form-field">
                     <label htmlFor="profile-phone" className="kv-form-label">
-                      Phone Number
+                      {t('profile.phoneLabel')}
                     </label>
                     <input
                       id="profile-phone"
                       type="text"
                       className="kv-input"
-                      placeholder="Optional phone number"
+                      placeholder={t('profile.phonePlaceholder')}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       disabled={savingProfile}
@@ -451,13 +454,13 @@ const ProfilePage = () => {
 
                   <div className="kv-form-field">
                     <label htmlFor="profile-location" className="kv-form-label">
-                      Location
+                      {t('profile.locationLabel')}
                     </label>
                     <input
                       id="profile-location"
                       type="text"
                       className="kv-input"
-                      placeholder="e.g., Madikeri, Kodagu, Karnataka"
+                      placeholder={t('profile.locationPlaceholder')}
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
                       disabled={savingProfile}
@@ -467,13 +470,13 @@ const ProfilePage = () => {
 
                 <div className="kv-form-field">
                   <label htmlFor="profile-avatar" className="kv-form-label">
-                    Avatar Image URL (Optional)
+                    {t('profile.avatarLabel')}
                   </label>
                   <input
                     id="profile-avatar"
                     type="url"
                     className="kv-input"
-                    placeholder="https://..."
+                    placeholder={t('profile.avatarPlaceholder')}
                     value={avatar}
                     onChange={(e) => setAvatar(e.target.value)}
                     disabled={savingProfile}
@@ -487,7 +490,7 @@ const ProfilePage = () => {
                     icon={FiSave}
                     loading={savingProfile}
                   >
-                    Save Profile Changes
+                    {t('profile.saveChangesBtn')}
                   </Button>
                 </div>
               </form>
@@ -496,8 +499,8 @@ const ProfilePage = () => {
 
           {activeSection === 'password' && (
             <Card
-              title="Change Password"
-              subtitle="Verify your current password to set a new password and rotate your active session."
+              title={t('profile.changePasswordTitle')}
+              subtitle={t('profile.changePasswordSub')}
               icon={FiLock}
             >
               {passwordError && (
@@ -510,7 +513,7 @@ const ProfilePage = () => {
               <form onSubmit={handlePasswordSave} className="kv-form" noValidate>
                 <div className="kv-form-field">
                   <label htmlFor="current-password" className="kv-form-label">
-                    Current Password
+                    {t('profile.currentPwLabel')}
                   </label>
                   <div className="kv-password-wrap">
                     <input
@@ -518,6 +521,7 @@ const ProfilePage = () => {
                       type={showCurrentPw ? 'text' : 'password'}
                       autoComplete="current-password"
                       className="kv-input kv-input-with-toggle"
+                      placeholder={t('profile.currentPwPlaceholder')}
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       disabled={savingPassword}
@@ -526,7 +530,7 @@ const ProfilePage = () => {
                       type="button"
                       className="kv-password-toggle"
                       onClick={() => setShowCurrentPw((p) => !p)}
-                      aria-label={showCurrentPw ? 'Hide current password' : 'Show current password'}
+                      aria-label={showCurrentPw ? t('auth.hidePassword') : t('auth.showPassword')}
                     >
                       {showCurrentPw ? <FiEyeOff size={16} /> : <FiEye size={16} />}
                     </button>
@@ -536,7 +540,7 @@ const ProfilePage = () => {
                 <div className="kv-grid-2">
                   <div className="kv-form-field">
                     <label htmlFor="new-password" className="kv-form-label">
-                      New Password
+                      {t('profile.newPwLabel')}
                     </label>
                     <div className="kv-password-wrap">
                       <input
@@ -544,7 +548,7 @@ const ProfilePage = () => {
                         type={showNewPw ? 'text' : 'password'}
                         autoComplete="new-password"
                         className="kv-input kv-input-with-toggle"
-                        placeholder="Minimum 6 characters"
+                        placeholder={t('profile.newPwPlaceholder')}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         disabled={savingPassword}
@@ -553,7 +557,7 @@ const ProfilePage = () => {
                         type="button"
                         className="kv-password-toggle"
                         onClick={() => setShowNewPw((p) => !p)}
-                        aria-label={showNewPw ? 'Hide new password' : 'Show new password'}
+                        aria-label={showNewPw ? t('auth.hidePassword') : t('auth.showPassword')}
                       >
                         {showNewPw ? <FiEyeOff size={16} /> : <FiEye size={16} />}
                       </button>
@@ -562,7 +566,7 @@ const ProfilePage = () => {
 
                   <div className="kv-form-field">
                     <label htmlFor="confirm-new-password" className="kv-form-label">
-                      Confirm New Password
+                      {t('profile.confirmNewPwLabel')}
                     </label>
                     <div className="kv-password-wrap">
                       <input
@@ -570,7 +574,7 @@ const ProfilePage = () => {
                         type={showConfirmPw ? 'text' : 'password'}
                         autoComplete="new-password"
                         className="kv-input kv-input-with-toggle"
-                        placeholder="Re-enter new password"
+                        placeholder={t('profile.confirmNewPwPlaceholder')}
                         value={confirmNewPassword}
                         onChange={(e) => setConfirmNewPassword(e.target.value)}
                         disabled={savingPassword}
@@ -580,7 +584,7 @@ const ProfilePage = () => {
                         className="kv-password-toggle"
                         onClick={() => setShowConfirmPw((p) => !p)}
                         aria-label={
-                          showConfirmPw ? 'Hide confirm new password' : 'Show confirm new password'
+                          showConfirmPw ? t('auth.hidePassword') : t('auth.showPassword')
                         }
                       >
                         {showConfirmPw ? <FiEyeOff size={16} /> : <FiEye size={16} />}
@@ -596,7 +600,7 @@ const ProfilePage = () => {
                     icon={FiLock}
                     loading={savingPassword}
                   >
-                    Update Password
+                    {t('profile.updatePwBtn')}
                   </Button>
                 </div>
               </form>
@@ -605,13 +609,13 @@ const ProfilePage = () => {
 
           {activeSection === 'activities' && (
             <Card
-              title="My Activities"
-              subtitle="Live MongoDB breakdown of your recent analyses, batches, and images processed."
+              title={t('profile.activitiesTitle')}
+              subtitle={t('profile.activitiesSub')}
               icon={FiActivity}
               action={
                 <Link to={ROUTES.HISTORY}>
                   <Button variant="secondary" size="sm" icon={FiArrowRight}>
-                    Full History
+                    {t('profile.fullHistoryBtn')}
                   </Button>
                 </Link>
               }
@@ -619,26 +623,26 @@ const ProfilePage = () => {
               {loadingAnalytics ? (
                 <div className="kv-weather-loading">
                   <FiLoader size={20} className="kv-spin" color="var(--kv-primary)" />
-                  <span>Loading activity summary...</span>
+                  <span>{t('profile.loadingActivities')}</span>
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <Badge variant="info">
-                      Disease Detections: {overview.diseaseDetections}
+                      {t('home.diseaseDetections')}: {overview.diseaseDetections}
                     </Badge>
                     <Badge variant="success">
-                      Plant IDs: {overview.plantIdentifications}
+                      {t('home.plantIdentifications')}: {overview.plantIdentifications}
                     </Badge>
                     <Badge variant="neutral">
-                      Multi-Image Batches: {overview.multiImageBatches}
+                      {t('home.multiImageBatches')}: {overview.multiImageBatches}
                     </Badge>
                     <Badge variant="neutral">
-                      Images Submitted: {overview.totalImagesProcessed}
+                      {t('home.totalImagesSubmitted')}: {overview.totalImagesProcessed}
                     </Badge>
                     {overview.rejectedImages > 0 && (
                       <Badge variant="warning">
-                        Rejected Images: {overview.rejectedImages}
+                        {t('home.rejectedImages')}: {overview.rejectedImages}
                       </Badge>
                     )}
                   </div>
@@ -646,8 +650,8 @@ const ProfilePage = () => {
                   {recentActivity.length === 0 ? (
                     <EmptyState
                       icon={FiActivity}
-                      title="No Activities Recorded Yet"
-                      description="Run a Disease Detection, Plant Identification, or Multi Image Analysis to view your real activity here."
+                      title={t('profile.noActivitiesTitle')}
+                      description={t('profile.noActivitiesDesc')}
                     />
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -659,10 +663,10 @@ const ProfilePage = () => {
                         >
                           <div>
                             <div style={{ fontWeight: 700, fontSize: 14 }}>
-                              {item.crop} — {item.title}
+                              {tCrop(item.crop)} — {item.title}
                             </div>
                             <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                              {formatDateTime(item.createdAt)}
+                              {formatDateTime(item.createdAt, locale, t('common.unavailable'))}
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -677,7 +681,7 @@ const ProfilePage = () => {
                                     : 'warning'
                               }
                             >
-                              {item.status}
+                              {tStatus(item.status)}
                             </Badge>
                             <FiArrowRight size={14} color="var(--kv-text-muted)" />
                           </div>
@@ -692,43 +696,52 @@ const ProfilePage = () => {
 
           {activeSection === 'language' && (
             <Card
-              title="Language"
-              subtitle="Interface language preference."
+              title={t('profile.languageTitle')}
+              subtitle={t('profile.languageSub')}
               icon={FiGlobe}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '12px 14px',
-                  border: '1px solid var(--kv-border)',
-                  borderRadius: 'var(--kv-radius-sm)',
-                  backgroundColor: 'var(--kv-surface-subtle)',
-                }}
-              >
-                <span style={{ fontSize: 14, fontWeight: 600 }}>Interface Language</span>
-                <Badge variant="success">English (Default)</Badge>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 12,
+                    padding: '12px 14px',
+                    border: '1px solid var(--kv-border)',
+                    borderRadius: 'var(--kv-radius-sm)',
+                    backgroundColor: 'var(--kv-surface-subtle)',
+                  }}
+                >
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>
+                    {t('profile.interfaceLanguageLabel')}
+                  </span>
+                  <LanguageSelector compact={false} showFeedback />
+                </div>
+                <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)', lineHeight: 1.5 }}>
+                  {t('profile.languageHelper')}
+                </p>
               </div>
             </Card>
           )}
 
           <div className="kv-grid-2">
             <Card
-              title="Detection Results (Healthy vs Diseased)"
-              subtitle="Evaluated images across single & batch disease runs (excludes rejected images)."
+              title={t('profile.healthDistTitle')}
+              subtitle={t('home.breakdownSub')}
               icon={FiPieChart}
             >
               {loadingAnalytics ? (
                 <div className="kv-weather-loading">
                   <FiLoader size={20} className="kv-spin" color="var(--kv-primary)" />
-                  <span>Loading detection analytics...</span>
+                  <span>{t('common.loading')}</span>
                 </div>
               ) : healthChartData.length === 0 ? (
                 <EmptyState
                   icon={FiPieChart}
-                  title="No Detection Analytics Yet"
-                  description="Save at least one Disease Detection or Multi Image Analysis to view your genuine healthy vs diseased breakdown."
+                  title={t('home.noTrendTitle')}
+                  description={t('profile.noActivitiesDesc')}
                 />
               ) : (
                 <div style={{ height: 220 }}>
@@ -759,30 +772,35 @@ const ProfilePage = () => {
             </Card>
 
             <Card
-              title="Most Analyzed Crops"
-              subtitle="Genuine analysis counts across the 5 supported crops."
+              title={t('profile.cropDistTitle')}
+              subtitle={t('home.cropBreakdownSub')}
               icon={FiActivity}
             >
               {loadingAnalytics ? (
                 <div className="kv-weather-loading">
                   <FiLoader size={20} className="kv-spin" color="var(--kv-primary)" />
-                  <span>Loading crop statistics...</span>
+                  <span>{t('common.loading')}</span>
                 </div>
               ) : !hasCropData ? (
                 <EmptyState
                   icon={FiActivity}
-                  title="No Crop Statistics Yet"
-                  description="Counts for Coffee, Black Pepper, Ginger, Cardamom, and Arecanut will populate from your saved MongoDB analyses."
+                  title={t('home.noCropTitle')}
+                  description={t('home.noCropDesc')}
                 />
               ) : (
                 <div style={{ height: 220 }}>
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={cropAnalytics}>
+                    <BarChart data={cropAnalytics.map((c) => ({ ...c, cropLabel: tCrop(c.crop) }))}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e1e8e3" />
-                      <XAxis dataKey="crop" tick={{ fontSize: 11 }} />
+                      <XAxis dataKey="cropLabel" tick={{ fontSize: 11 }} />
                       <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                       <Tooltip />
-                      <Bar dataKey="totalCount" name="Analyses" fill="#15803d" radius={[6, 6, 0, 0]} />
+                      <Bar
+                        dataKey="totalCount"
+                        name={t('profile.totalAnalyses')}
+                        fill="#15803d"
+                        radius={[6, 6, 0, 0]}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

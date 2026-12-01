@@ -1,8 +1,9 @@
 import { MAX_BATCH_IMAGES } from '../../../config/constants.js';
 import AppError from '../../../utils/AppError.js';
+import { normalizeLanguage } from '../languageUtils.js';
 import { calculateBatchSummary } from '../schemas/multiImageSchema.js';
 
-const buildRejectedBinaryItem = (item) => ({
+const buildRejectedBinaryItem = (item, isKn = false) => ({
   index: item.index,
   fileName: item.fileName,
   mimeType: item.mimeType || null,
@@ -25,7 +26,8 @@ const buildRejectedBinaryItem = (item) => ({
   treatmentGuidance: [],
   preventiveMeasures: [],
   summary: null,
-  rejectionReason: item.reason || 'Invalid image file.',
+  rejectionReason:
+    item.reason || (isKn ? 'ಅಮಾನ್ಯ ಚಿತ್ರ ಫೈಲ್.' : 'Invalid image file.'),
   errorCode: item.errorCode || 'INVALID_FILE',
   validation: null,
   diseaseAnalysis: null,
@@ -65,7 +67,12 @@ const buildNotProcessedItem = (item, reason, errorCode = 'NOT_PROCESSED', valida
  * Processes up to 5 images sequentially via the single-image Crop Validation -> Disease Detection
  * orchestrator workflow, halting further Gemini calls immediately if quota/rate limits are reached.
  */
-export const runMultiImageAgent = async ({ items, runSingleImageAnalysis }) => {
+export const runMultiImageAgent = async ({
+  items,
+  language = 'en',
+  runSingleImageAnalysis,
+}) => {
+  const isKn = normalizeLanguage(language) === 'kn';
   if (!Array.isArray(items) || items.length === 0) {
     throw new AppError(
       'At least one image is required for multi-image analysis.',
@@ -88,7 +95,7 @@ export const runMultiImageAgent = async ({ items, runSingleImageAnalysis }) => {
 
   for (const item of items) {
     if (!item.binaryValid) {
-      results.push(buildRejectedBinaryItem(item));
+      results.push(buildRejectedBinaryItem(item, isKn));
       continue;
     }
 
@@ -96,7 +103,9 @@ export const runMultiImageAgent = async ({ items, runSingleImageAnalysis }) => {
       results.push(
         buildNotProcessedItem(
           item,
-          'Not processed because Gemini AI quota or rate limit was exceeded earlier in this batch.',
+          isKn
+            ? 'ಈ ಬ್ಯಾಚ್‌ನಲ್ಲಿ Gemini AI ಕೋಟಾ ಅಥವಾ ದರ ಮಿತಿ ಮುಗಿದಿರುವುದರಿಂದ ಈ ಚಿತ್ರವನ್ನು ವಿಶ್ಲೇಷಿಸಲಾಗಿಲ್ಲ.'
+            : 'Not processed because Gemini AI quota or rate limit was exceeded earlier in this batch.',
           'QUOTA_STOPPED',
           'NOT_PROCESSED'
         )

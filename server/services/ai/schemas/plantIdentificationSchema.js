@@ -1,11 +1,18 @@
 import { Type } from '@google/genai';
 import { SUPPORTED_CROPS } from '../../../config/constants.js';
 import AppError from '../../../utils/AppError.js';
+import { normalizeLanguage } from '../languageUtils.js';
 
 export const IDENTIFICATION_STATUSES = ['IDENTIFIED', 'UNCERTAIN'];
 
 export const UNCERTAIN_PLANT_MESSAGE =
   'Unable to identify the plant reliably from this image. Please upload a clearer image showing the plant leaves or structure.';
+
+export const UNCERTAIN_PLANT_MESSAGE_KN =
+  'ಈ ಚಿತ್ರದಿಂದ ಸಸ್ಯವನ್ನು ನಿಖರವಾಗಿ ಗುರುತಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸಸ್ಯದ ಎಲೆಗಳು ಅಥವಾ ರಚನೆ ಸ್ಪಷ್ಟವಾಗಿ ಕಾಣುವ ಚಿತ್ರವನ್ನು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.';
+
+const UNCERTAIN_IMPORTANCE_KN =
+  'ಕೃಷಿ ಮಹತ್ವದ ವಿವರಗಳನ್ನು ನೀಡುವ ಮೊದಲು ಸಸ್ಯವನ್ನು ನಿಖರವಾಗಿ ಗುರುತಿಸುವುದು ಅಗತ್ಯವಿದೆ.';
 
 /**
  * Gemini SDK structured output schema for Plant Identification Agent.
@@ -125,7 +132,8 @@ const cleanRequiredString = (value, fieldName) => {
 /**
  * Strictly validate and normalize Plant Identification Agent output on the backend.
  */
-export const validatePlantIdentificationResponse = (raw, expectedCrop) => {
+export const validatePlantIdentificationResponse = (raw, expectedCrop, language = 'en') => {
+  const isKn = normalizeLanguage(language) === 'kn';
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AppError(
       'AI returned an invalid plant identification structure.',
@@ -240,9 +248,10 @@ export const validatePlantIdentificationResponse = (raw, expectedCrop) => {
     finalCommonName = null;
     finalScientificName = null;
     finalGrowingInfo = null;
-    cleanedDescription = UNCERTAIN_PLANT_MESSAGE;
-    cleanedImportance =
-      'Reliable crop identification is required before agricultural importance details can be provided.';
+    cleanedDescription = isKn ? UNCERTAIN_PLANT_MESSAGE_KN : UNCERTAIN_PLANT_MESSAGE;
+    cleanedImportance = isKn
+      ? UNCERTAIN_IMPORTANCE_KN
+      : 'Reliable crop identification is required before agricultural importance details can be provided.';
   }
 
   return {

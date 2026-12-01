@@ -1,19 +1,23 @@
 import { useEffect } from 'react';
 import { FiAlertTriangle, FiX } from 'react-icons/fi';
 import Button from './Button';
+import { useLanguage } from '../../context/LanguageContext';
 
 const ConfirmModal = ({
   isOpen,
   title,
   message,
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
   confirmVariant = 'danger',
   confirmLoading = false,
   confirmDisabled = false,
   onConfirm,
   onCancel,
 }) => {
+  const { t } = useLanguage();
+  const resolvedConfirmLabel = confirmLabel || t('common.confirm');
+  const resolvedCancelLabel = cancelLabel || t('common.cancel');
   useEffect(() => {
     if (!isOpen) return undefined;
     const onKeyDown = (e) => {
@@ -41,7 +45,7 @@ const ConfirmModal = ({
             style={{ border: 'none', padding: 4, borderRadius: 6 }}
             onClick={onCancel}
             disabled={confirmLoading}
-            aria-label="Close modal"
+            aria-label={t('common.close')}
           >
             <FiX size={18} />
           </button>
@@ -49,7 +53,7 @@ const ConfirmModal = ({
         <p style={{ fontSize: 14, color: 'var(--kv-text-secondary)' }}>{message}</p>
         <div className="kv-modal-footer">
           <Button variant="secondary" onClick={onCancel} disabled={confirmLoading}>
-            {cancelLabel}
+            {resolvedCancelLabel}
           </Button>
           <Button
             variant={confirmVariant}
@@ -57,7 +61,7 @@ const ConfirmModal = ({
             loading={confirmLoading}
             disabled={confirmDisabled || confirmLoading}
           >
-            {confirmLabel}
+            {resolvedConfirmLabel}
           </Button>
         </div>
       </div>

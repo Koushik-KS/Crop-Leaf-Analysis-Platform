@@ -1,4 +1,5 @@
 import { generateStructuredVisionJSON } from '../geminiService.js';
+import { normalizeLanguage } from '../languageUtils.js';
 import {
   buildPlantIdentificationSystemInstruction,
   buildPlantIdentificationUserPrompt,
@@ -16,15 +17,17 @@ export const runPlantIdentificationAgent = async ({
   imageBuffer,
   mimeType,
   crop,
+  language = 'en',
   geminiConfig = {},
   timeoutMs,
   abortSignal,
 }) => {
+  const normalizedLang = normalizeLanguage(language);
   const rawResult = await generateStructuredVisionJSON({
     imageBuffer,
     mimeType,
-    systemInstruction: buildPlantIdentificationSystemInstruction(crop),
-    userPrompt: buildPlantIdentificationUserPrompt(crop),
+    systemInstruction: buildPlantIdentificationSystemInstruction(crop, normalizedLang),
+    userPrompt: buildPlantIdentificationUserPrompt(crop, normalizedLang),
     responseSchema: PLANT_IDENTIFICATION_GEMINI_SCHEMA,
     temperature: 0.15,
     apiKey: geminiConfig.apiKey,
@@ -34,5 +37,5 @@ export const runPlantIdentificationAgent = async ({
     abortSignal,
   });
 
-  return validatePlantIdentificationResponse(rawResult, crop);
+  return validatePlantIdentificationResponse(rawResult, crop, normalizedLang);
 };

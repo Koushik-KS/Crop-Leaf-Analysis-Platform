@@ -8,6 +8,7 @@ import {
   deleteCloudinaryAssets,
   uploadImageIfConfigured,
 } from '../services/cloudinary/cloudinaryService.js';
+import { resolveRequestLanguage } from '../services/ai/languageUtils.js';
 import { resolveEffectiveGeminiConfigForUser } from '../services/settings/settingsService.js';
 import AppError from '../utils/AppError.js';
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
@@ -32,11 +33,13 @@ export const validateCrop = async (req, res, next) => {
   const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const { buffer, mimeType } = req.validatedImage;
+    const language = resolveRequestLanguage(req);
     const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
 
     const result = await orchestrateAIWorkflow(AI_TASKS.CROP_VALIDATION, {
       imageBuffer: buffer,
       mimeType,
+      language,
       geminiConfig,
       abortSignal,
     });
@@ -73,11 +76,13 @@ export const detectDisease = async (req, res, next) => {
   const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const { buffer, mimeType, size } = req.validatedImage;
+    const language = resolveRequestLanguage(req);
     const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
 
     const result = await orchestrateAIWorkflow(AI_TASKS.DISEASE_DETECTION, {
       imageBuffer: buffer,
       mimeType,
+      language,
       geminiConfig,
       abortSignal,
     });
@@ -242,11 +247,13 @@ export const identifyPlant = async (req, res, next) => {
   const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const { buffer, mimeType, size } = req.validatedImage;
+    const language = resolveRequestLanguage(req);
     const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
 
     const result = await orchestrateAIWorkflow(AI_TASKS.PLANT_IDENTIFICATION, {
       imageBuffer: buffer,
       mimeType,
+      language,
       geminiConfig,
       abortSignal,
     });
@@ -417,9 +424,11 @@ export const analyzeBatch = async (req, res, next) => {
   const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
   try {
     const items = req.validatedBatchImages;
+    const language = resolveRequestLanguage(req);
     const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
     const batchResult = await orchestrateAIWorkflow(AI_TASKS.MULTI_IMAGE_ANALYSIS, {
       items,
+      language,
       geminiConfig,
       abortSignal,
     });
@@ -584,5 +593,54 @@ export const getMultiImageAnalysisById = async (req, res, next) => {
     });
   } catch (err) {
     return next(err);
+  }
+};
+
+/**
+ * POST /api/ai/chat
+ * Context-aware bilingual Q&A grounded strictly in the user's selected
+ * Disease Detection or Plant Identification analysis.
+ */
+export const runContextualChat = async (req, res, next) => {
+  const { abortSignal, cleanup } = attachDisconnectAbortSignal(res);
+  try {
+    const {
+      contextType,
+      recordId,
+      analysisContext,
+      weatherSummary,
+      message,
+      messages,
+    } = req.body || {};
+
+    const language = resolveRequestLanguage(req);
+    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+
+    const result = await orchestrateAIWorkflow(AI_TASKS.CONTEXTUAL_CHAT, {
+      userId: req.user.id,
+      contextType,
+      recordId,
+      analysisContext,
+      weatherSummary,
+      message,
+      messages,
+      language,
+      geminiConfig,
+      abortSignal,
+    });
+
+    if (abortSignal.aborted) {
+      return;
+    }
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Contextual AI chat response generated',
+      data: result,
+    });
+  } catch (err) {
+    return next(err);
+  } finally {
+    cleanup();
   }
 };

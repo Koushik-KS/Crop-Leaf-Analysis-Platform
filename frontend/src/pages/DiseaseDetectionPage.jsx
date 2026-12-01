@@ -9,11 +9,13 @@ import {
   FiHelpCircle,
   FiInfo,
   FiLayers,
+  FiMessageSquare,
   FiRefreshCw,
   FiShield,
   FiXCircle,
 } from 'react-icons/fi';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+import ContextAiChat from '../components/ai/ContextAiChat';
 import Card from '../components/common/Card';
 import ImageUploader from '../components/common/ImageUploader';
 import Tabs from '../components/common/Tabs';
@@ -21,58 +23,50 @@ import EmptyState from '../components/common/EmptyState';
 import SupportedCropsBar from '../components/common/SupportedCropsBar';
 import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { runDiseaseDetection } from '../services/aiService';
 
-const RESULT_TABS = [
-  { id: 'info', label: 'Disease Information', icon: FiFileText },
-  { id: 'area', label: 'Area Analysis', icon: FiLayers },
-  { id: 'severity', label: 'Severity', icon: FiAlertTriangle },
-  { id: 'management', label: 'Management', icon: FiShield },
+const RESULT_TAB_DEFS = [
+  { id: 'info', labelKey: 'disease.tabInfo', icon: FiFileText },
+  { id: 'area', labelKey: 'disease.tabArea', icon: FiLayers },
+  { id: 'severity', labelKey: 'disease.tabSeverity', icon: FiAlertTriangle },
+  { id: 'management', labelKey: 'disease.tabManagement', icon: FiShield },
+  { id: 'chat', labelKey: 'disease.tabChat', icon: FiMessageSquare },
 ];
 
 const VALIDATION_META = {
   VALID: {
     badgeVariant: 'success',
-    badgeLabel: 'Validated Crop',
     icon: FiCheckCircle,
     toneClass: 'kv-alert-info',
-    heading: 'Crop Validated Successfully',
   },
   UNSUPPORTED_CROP: {
     badgeVariant: 'danger',
-    badgeLabel: 'Unsupported Crop',
     icon: FiXCircle,
     toneClass: 'kv-alert-danger',
-    heading: 'Unsupported Crop Detected',
   },
   NOT_A_PLANT: {
     badgeVariant: 'danger',
-    badgeLabel: 'Not a Plant',
     icon: FiXCircle,
     toneClass: 'kv-alert-danger',
-    heading: 'Image Not Recognized',
   },
   UNCLEAR_IMAGE: {
     badgeVariant: 'warning',
-    badgeLabel: 'Unclear Image',
     icon: FiAlertTriangle,
     toneClass: 'kv-alert-warning',
-    heading: 'Unable to Identify Crop',
   },
   UNCERTAIN: {
     badgeVariant: 'warning',
-    badgeLabel: 'Uncertain',
     icon: FiHelpCircle,
     toneClass: 'kv-alert-warning',
-    heading: 'Crop Identification Uncertain',
   },
 };
 
 const DISEASE_STATUS_META = {
-  HEALTHY: { variant: 'success', label: 'Healthy', icon: FiCheckCircle },
-  DISEASED: { variant: 'danger', label: 'Diseased', icon: FiAlertTriangle },
-  UNCERTAIN: { variant: 'warning', label: 'Uncertain', icon: FiHelpCircle },
+  HEALTHY: { variant: 'success', icon: FiCheckCircle },
+  DISEASED: { variant: 'danger', icon: FiAlertTriangle },
+  UNCERTAIN: { variant: 'warning', icon: FiHelpCircle },
 };
 
 const SEVERITY_BADGE = {
@@ -114,6 +108,7 @@ const renderBulletList = (items, emptyText) => {
 
 const DiseaseDetectionPage = () => {
   const { showToast } = useToast();
+  const { t, tCrop, tStatus } = useLanguage();
   const [files, setFiles] = useState([]);
   const [activeTab, setActiveTab] = useState('info');
   const [analyzing, setAnalyzing] = useState(false);
@@ -121,6 +116,11 @@ const DiseaseDetectionPage = () => {
   const [diseaseAnalysis, setDiseaseAnalysis] = useState(null);
   const [savedRecord, setSavedRecord] = useState(null);
   const [apiError, setApiError] = useState('');
+
+  const resultTabs = RESULT_TAB_DEFS.map((tab) => ({
+    ...tab,
+    label: t(tab.labelKey),
+  }));
 
   const handleFilesChange = (nextFiles) => {
     setFiles(nextFiles);
@@ -148,22 +148,19 @@ const DiseaseDetectionPage = () => {
       setSavedRecord(data?.record || null);
 
       if (data?.validation?.status !== 'VALID') {
-        showToast(data?.validation?.message || 'Image could not be validated.', 'info');
+        showToast(data?.validation?.message || t('disease.rejectedTitle'), 'info');
       } else if (data?.diseaseAnalysis?.status === 'HEALTHY') {
-        showToast(`${data.diseaseAnalysis.crop} appears healthy.`, 'success');
+        showToast(`${tCrop(data.diseaseAnalysis.crop)} — ${tStatus('HEALTHY')}`, 'success');
       } else if (data?.diseaseAnalysis?.status === 'DISEASED') {
         showToast(
-          `${data.diseaseAnalysis.diseaseName || 'Disease'} detected on ${data.diseaseAnalysis.crop}.`,
+          `${data.diseaseAnalysis.diseaseName || tStatus('DISEASED')} (${tCrop(data.diseaseAnalysis.crop)})`,
           'info'
         );
       } else {
-        showToast(
-          'Analysis completed, but visual evidence was inconclusive.',
-          'info'
-        );
+        showToast(tStatus('UNCERTAIN'), 'info');
       }
     } catch (err) {
-      const msg = err.message || 'Unable to analyze image. Please try again.';
+      const msg = err.message || t('disease.analysisError');
       setApiError(msg);
       showToast(msg, 'error');
     } finally {
@@ -199,8 +196,8 @@ const DiseaseDetectionPage = () => {
 
   const areaChartData = hasAreaEstimate
     ? [
-        { name: 'Estimated Healthy Area', value: healthyPercent, color: '#16a34a' },
-        { name: 'Estimated Affected Area', value: affectedPercent, color: '#dc2626' },
+        { name: tStatus('HEALTHY'), value: healthyPercent, color: '#16a34a' },
+        { name: tStatus('DISEASED'), value: affectedPercent, color: '#dc2626' },
       ]
     : [];
 
@@ -212,19 +209,17 @@ const DiseaseDetectionPage = () => {
 
       <div className="kv-split-layout">
         <Card
-          title="Upload Crop Image"
-          subtitle="Upload or capture a leaf/plant image. Crop Validation runs before Disease Detection."
+          title={t('disease.uploadCardTitle')}
+          subtitle={t('disease.uploadCardSub')}
           icon={FiActivity}
         >
           <ImageUploader
             files={files}
             onFilesChange={handleFilesChange}
-            title="Upload Leaf or Crop Image"
-            hint="Drag and drop or browse (JPG, JPEG, PNG, WEBP up to 10 MB)"
+            title={t('disease.uploaderTitle')}
+            hint={t('disease.uploaderHint')}
             primaryActionLabel={
-              analyzing
-                ? 'Validating & Detecting Disease...'
-                : 'Analyze Crop Disease'
+              analyzing ? t('disease.analyzingBtn') : t('disease.analyzeBtn')
             }
             onPrimaryAction={handleAnalyzeClick}
             actionLoading={analyzing}
@@ -234,8 +229,8 @@ const DiseaseDetectionPage = () => {
 
         <div className="kv-page-stack">
           <Card
-            title="AI Orchestrator & Validation Status"
-            subtitle="Crop Validation Agent verifies eligibility before the Disease Detection Agent runs."
+            title={t('disease.validatedCropBadge')}
+            subtitle={t('disease.uploadCardSub')}
             icon={FiCpu}
             action={
               (validationResult || apiError) && (
@@ -246,7 +241,7 @@ const DiseaseDetectionPage = () => {
                   disabled={analyzing}
                   onClick={handleReset}
                 >
-                  Try Another
+                  {t('disease.newAnalysis')}
                 </Button>
               )
             }
@@ -268,7 +263,7 @@ const DiseaseDetectionPage = () => {
                     icon={FiRefreshCw}
                     onClick={handleAnalyzeClick}
                   >
-                    Retry
+                    {t('common.retry')}
                   </Button>
                 )}
               </div>
@@ -277,16 +272,8 @@ const DiseaseDetectionPage = () => {
             {!validationResult && !apiError && (
               <EmptyState
                 icon={FiCpu}
-                title={
-                  analyzing
-                    ? 'Running Crop Validation & Disease Detection Agents...'
-                    : 'Awaiting Crop Image'
-                }
-                description={
-                  analyzing
-                    ? 'Step 1: Verifying supported crop and clarity. Step 2: Running Disease Detection Agent if crop validation passes.'
-                    : 'Upload or capture a clear plant image and click Analyze Crop Disease to begin.'
-                }
+                title={analyzing ? t('disease.analyzingBtn') : t('disease.emptyTitle')}
+                description={analyzing ? t('disease.progressText') : t('disease.emptyDesc')}
               />
             )}
 
@@ -312,19 +299,25 @@ const DiseaseDetectionPage = () => {
                             : 'var(--kv-warning)'
                       }
                     />
-                    <h3 style={{ fontSize: 15, fontWeight: 700 }}>{validationMeta.heading}</h3>
+                    <h3 style={{ fontSize: 15, fontWeight: 700 }}>
+                      {tStatus(validationResult.status)}
+                    </h3>
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <Badge variant={validationMeta.badgeVariant}>{validationMeta.badgeLabel}</Badge>
+                    <Badge variant={validationMeta.badgeVariant}>
+                      {tStatus(validationResult.status)}
+                    </Badge>
                     {validationResult.crop && (
-                      <Badge variant="success">Crop: {validationResult.crop}</Badge>
+                      <Badge variant="success">
+                        {t('common.crop')}: {tCrop(validationResult.crop)}
+                      </Badge>
                     )}
                     <Badge variant={QUALITY_BADGE[validationResult.imageQuality] || 'neutral'}>
-                      Quality: {validationResult.imageQuality}
+                      {t('common.quality')}: {tStatus(validationResult.imageQuality)}
                     </Badge>
                     <Badge variant="info">
-                      Validation Confidence: {validationResult.confidence}%
+                      {t('common.confidence')}: {validationResult.confidence}%
                     </Badge>
                   </div>
                 </div>
@@ -335,7 +328,7 @@ const DiseaseDetectionPage = () => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <span style={{ fontWeight: 600 }}>{validationResult.message}</span>
                       {validationResult.reason && (
-                        <span style={{ fontSize: 12 }}>Reason: {validationResult.reason}</span>
+                        <span style={{ fontSize: 12 }}>{validationResult.reason}</span>
                       )}
                     </div>
                   </div>
@@ -346,18 +339,18 @@ const DiseaseDetectionPage = () => {
 
           {(!validationResult || validationResult.status === 'VALID') && (
             <Card
-              title="Detection Result"
+              title={t('disease.tabInfo')}
               subtitle={
                 diseaseAnalysis
-                  ? `Analyzed by ${diseaseAnalysis.agent} for ${diseaseAnalysis.crop}`
-                  : 'Structured disease assessment will appear here once crop validation succeeds.'
+                  ? `${tCrop(diseaseAnalysis.crop)} — ${diseaseAnalysis.agent}`
+                  : t('disease.emptyDesc')
               }
               icon={FiInfo}
               action={
                 diseaseAnalysis && diseaseStatusMeta && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     <Badge variant={diseaseStatusMeta.variant} icon={DiseaseStatusIcon}>
-                      {diseaseStatusMeta.label}
+                      {tStatus(diseaseAnalysis.status)}
                     </Badge>
                     {savedRecord?.id && (
                       <Badge
@@ -365,9 +358,7 @@ const DiseaseDetectionPage = () => {
                           savedRecord.storageStatus === 'STORED' ? 'neutral' : 'warning'
                         }
                       >
-                        {savedRecord.storageStatus === 'STORED'
-                          ? 'Saved to History'
-                          : 'Saved (Image Storage Unavailable)'}
+                        {t('common.savedRecordId')}: {savedRecord.id.slice(-6)}
                       </Badge>
                     )}
                   </div>
@@ -377,8 +368,8 @@ const DiseaseDetectionPage = () => {
               {!diseaseAnalysis ? (
                 <EmptyState
                   icon={FiFileText}
-                  title="Awaiting Disease Analysis"
-                  description="Upload a supported crop image (Coffee, Black Pepper, Ginger, Cardamom, or Arecanut) to inspect disease status, affected area, severity, and management."
+                  title={t('disease.emptyTitle')}
+                  description={t('disease.emptyDesc')}
                 />
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -397,26 +388,28 @@ const DiseaseDetectionPage = () => {
                   >
                     <div>
                       <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                        {diseaseAnalysis.crop} Assessment
+                        {tCrop(diseaseAnalysis.crop)}
                       </div>
                       <h3 style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
                         {diseaseAnalysis.status === 'DISEASED'
                           ? diseaseAnalysis.diseaseName
                           : diseaseAnalysis.status === 'HEALTHY'
-                            ? 'Healthy Plant'
-                            : 'Inconclusive Visual Assessment'}
+                            ? tStatus('HEALTHY')
+                            : tStatus('UNCERTAIN')}
                       </h3>
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                      <Badge variant="info">AI Confidence: {diseaseAnalysis.confidence}%</Badge>
+                      <Badge variant="info">
+                        {t('common.confidence')}: {diseaseAnalysis.confidence}%
+                      </Badge>
                       <Badge variant={SEVERITY_BADGE[diseaseAnalysis.severity] || 'neutral'}>
-                        Severity: {diseaseAnalysis.severity}
+                        {t('common.severity')}: {tStatus(diseaseAnalysis.severity)}
                       </Badge>
                     </div>
                   </div>
 
-                  <Tabs tabs={RESULT_TABS} activeTab={activeTab} onChange={setActiveTab} />
+                  <Tabs tabs={resultTabs} activeTab={activeTab} onChange={setActiveTab} />
 
                   {activeTab === 'info' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -429,22 +422,11 @@ const DiseaseDetectionPage = () => {
                             backgroundColor: 'var(--kv-surface-subtle)',
                           }}
                         >
-                          <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>Crop</div>
-                          <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
-                            {diseaseAnalysis.crop}
+                          <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
+                            {t('common.crop')}
                           </div>
-                        </div>
-                        <div
-                          style={{
-                            padding: '12px 14px',
-                            border: '1px solid var(--kv-border)',
-                            borderRadius: 'var(--kv-radius-sm)',
-                            backgroundColor: 'var(--kv-surface-subtle)',
-                          }}
-                        >
-                          <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>Status</div>
                           <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
-                            {diseaseStatusMeta?.label}
+                            {tCrop(diseaseAnalysis.crop)}
                           </div>
                         </div>
                         <div
@@ -456,19 +438,36 @@ const DiseaseDetectionPage = () => {
                           }}
                         >
                           <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                            Disease Name
+                            {t('common.status')}
+                          </div>
+                          <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
+                            {tStatus(diseaseAnalysis.status)}
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            padding: '12px 14px',
+                            border: '1px solid var(--kv-border)',
+                            borderRadius: 'var(--kv-radius-sm)',
+                            backgroundColor: 'var(--kv-surface-subtle)',
+                          }}
+                        >
+                          <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
+                            {t('common.diseaseName')}
                           </div>
                           <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
                             {diseaseAnalysis.diseaseName ||
                               (diseaseAnalysis.status === 'HEALTHY'
-                                ? 'None'
-                                : 'Not Reliably Identified')}
+                                ? t('common.noneDetected')
+                                : tStatus('UNCERTAIN'))}
                           </div>
                         </div>
                       </div>
 
                       <div>
-                        <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>Summary</h4>
+                        <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
+                          {t('multi.summaryLabel')}
+                        </h4>
                         <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                           {diseaseAnalysis.summary}
                         </p>
@@ -476,7 +475,7 @@ const DiseaseDetectionPage = () => {
 
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                          Explanation
+                          {t('disease.explanation')}
                         </h4>
                         <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                           {diseaseAnalysis.diseaseExplanation}
@@ -486,22 +485,20 @@ const DiseaseDetectionPage = () => {
                       <div className="kv-grid-2">
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Visible Symptoms
+                            {t('disease.symptomsObserved')}
                           </h4>
                           {renderBulletList(
                             diseaseAnalysis.symptoms,
-                            diseaseAnalysis.status === 'HEALTHY'
-                              ? 'No disease symptoms observed.'
-                              : 'No specific symptoms listed.'
+                            t('disease.noSymptoms')
                           )}
                         </div>
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Supporting Visual Evidence
+                            {t('disease.visualEvidence')}
                           </h4>
                           {renderBulletList(
                             diseaseAnalysis.visualEvidence,
-                            'No additional visual evidence notes.'
+                            t('disease.noVisualEvidence')
                           )}
                         </div>
                       </div>
@@ -544,7 +541,7 @@ const DiseaseDetectionPage = () => {
                               }}
                             >
                               <div style={{ fontSize: 12, color: 'var(--kv-primary-dark)' }}>
-                                Approximate Healthy Area
+                                {tStatus('HEALTHY')}
                               </div>
                               <div
                                 style={{
@@ -566,7 +563,7 @@ const DiseaseDetectionPage = () => {
                               }}
                             >
                               <div style={{ fontSize: 12, color: '#991b1b' }}>
-                                Approximate Affected Area
+                                {t('disease.estimatedAffectedArea')}
                               </div>
                               <div style={{ fontSize: 20, fontWeight: 700, color: '#991b1b' }}>
                                 {affectedPercent}%
@@ -577,18 +574,14 @@ const DiseaseDetectionPage = () => {
                       ) : (
                         <EmptyState
                           icon={FiLayers}
-                          title="Affected Area Not Visually Estimable"
-                          description="The Disease Detection Agent could not reliably estimate an affected area percentage from this image."
+                          title={t('disease.estimatedAffectedArea')}
+                          description={t('disease.uncertainAreaNote')}
                         />
                       )}
 
                       <div className="kv-alert kv-alert-info">
                         <FiInfo size={16} style={{ flexShrink: 0, marginTop: 2 }} />
-                        <span>
-                          Visual area percentages are approximate AI estimates based on visible
-                          symptoms in the uploaded photo, not pixel-level segmentation or a
-                          scientific measurement.
-                        </span>
+                        <span>{t('disease.disclaimer')}</span>
                       </div>
                     </div>
                   )}
@@ -606,31 +599,31 @@ const DiseaseDetectionPage = () => {
                           backgroundColor: 'var(--kv-surface-subtle)',
                         }}
                       >
-                        <span style={{ fontSize: 14, fontWeight: 600 }}>Estimated Severity</span>
+                        <span style={{ fontSize: 14, fontWeight: 600 }}>
+                          {t('disease.severityLabel')}
+                        </span>
                         <Badge variant={SEVERITY_BADGE[diseaseAnalysis.severity] || 'neutral'}>
-                          {diseaseAnalysis.severity}
+                          {tStatus(diseaseAnalysis.severity)}
                         </Badge>
                       </div>
 
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                          Supporting Visual Observations
+                          {t('disease.visualEvidence')}
                         </h4>
                         {renderBulletList(
                           diseaseAnalysis.visualEvidence,
-                          'No severity observations available.'
+                          t('disease.noVisualEvidence')
                         )}
                       </div>
 
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                          Observed Symptoms
+                          {t('disease.symptomsObserved')}
                         </h4>
                         {renderBulletList(
                           diseaseAnalysis.symptoms,
-                          diseaseAnalysis.status === 'HEALTHY'
-                            ? 'No disease symptoms observed.'
-                            : 'No distinct symptoms recorded.'
+                          t('disease.noSymptoms')
                         )}
                       </div>
                     </div>
@@ -641,47 +634,56 @@ const DiseaseDetectionPage = () => {
                       {diseaseAnalysis.possibleCauses?.length > 0 && (
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Possible Contributing Conditions (Visual Assessment Only)
+                            {t('disease.possibleCauses')}
                           </h4>
                           {renderBulletList(
                             diseaseAnalysis.possibleCauses,
-                            'No possible causes listed.'
+                            t('disease.noCauses')
                           )}
                         </div>
                       )}
 
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                          Practical Management Recommendations
+                          {t('disease.managementRecommendations')}
                         </h4>
                         {renderBulletList(
                           diseaseAnalysis.managementRecommendations,
-                          'No management recommendations available.'
+                          t('common.noItemsRecorded')
                         )}
                       </div>
 
                       {diseaseAnalysis.treatmentGuidance?.length > 0 && (
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Treatment Guidance
+                            {t('disease.treatmentGuidance')}
                           </h4>
                           {renderBulletList(
                             diseaseAnalysis.treatmentGuidance,
-                            'No specific treatment guidance available.'
+                            t('disease.noTreatment')
                           )}
                         </div>
                       )}
 
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                          Preventive Measures
+                          {t('disease.preventiveMeasures')}
                         </h4>
                         {renderBulletList(
                           diseaseAnalysis.preventiveMeasures,
-                          'No preventive measures available.'
+                          t('disease.noPrevention')
                         )}
                       </div>
                     </div>
+                  )}
+
+                  {activeTab === 'chat' && (
+                    <ContextAiChat
+                      contextType="disease_detection"
+                      recordId={savedRecord?.id || null}
+                      analysisContext={diseaseAnalysis}
+                      sessionKey={`disease-live:${savedRecord?.id || `${diseaseAnalysis.crop}-${diseaseAnalysis.status}`}`}
+                    />
                   )}
                 </div>
               )}

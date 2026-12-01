@@ -1,4 +1,7 @@
-export const buildPlantIdentificationSystemInstruction = (validatedCrop) => `You are the Plant Identification Agent for KisanVision AI, an agricultural intelligence platform.
+import { buildKannadaPromptRule, normalizeLanguage } from '../languageUtils.js';
+
+export const buildPlantIdentificationSystemInstruction = (validatedCrop, language = 'en') => {
+  const base = `You are the Plant Identification Agent for KisanVision AI, an agricultural intelligence platform.
 
 A separate Crop Validation Agent has already verified that the uploaded image shows: ${validatedCrop}.
 
@@ -24,5 +27,20 @@ RULES YOU MUST FOLLOW:
    - usefulCropInfo: practical cultivation/care facts
 5. Output strict JSON matching the required schema.`;
 
-export const buildPlantIdentificationUserPrompt = (validatedCrop) =>
-  `Identify and describe this validated ${validatedCrop} plant image. Return its common name, reliable scientific name (or null if uncertain), AI confidence percentage, botanical description, visible identification characteristics, key traits, suitable growing information when reliable, agricultural importance, common uses, and useful crop information.`;
+  if (normalizeLanguage(language) !== 'kn') {
+    return base;
+  }
+
+  return `${base}
+
+6. ${buildKannadaPromptRule('commonName (in Kannada with English if helpful), plantDescription, visualCharacteristics, keyTraits, suitableGrowingInfo, agriculturalImportance, commonUses, and usefulCropInfo')} Keep "status" (IDENTIFIED/UNCERTAIN), "crop" ("${validatedCrop}" or null), Latin "scientificName", and integer "confidence" strictly in their canonical schema format.`;
+};
+
+export const buildPlantIdentificationUserPrompt = (validatedCrop, language = 'en') => {
+  const base = `Identify and describe this validated ${validatedCrop} plant image. Return its common name, reliable scientific name (or null if uncertain), AI confidence percentage, botanical description, visible identification characteristics, key traits, suitable growing information when reliable, agricultural importance, common uses, and useful crop information.`;
+  if (normalizeLanguage(language) !== 'kn') {
+    return base;
+  }
+
+  return `${base} Write all descriptive botanical and cultivation text in simple, natural Kannada while keeping status, crop, scientificName, and numbers strictly in canonical English/Latin format.`;
+};

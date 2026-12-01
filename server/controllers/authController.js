@@ -5,7 +5,8 @@ import { signAuthToken, verifyAuthToken } from '../utils/jwt.js';
 import { extractBearerToken } from '../middleware/authMiddleware.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ALLOWED_PROFILE_FIELDS = ['name', 'phone', 'location', 'avatar'];
+const ALLOWED_LANGUAGES = ['en', 'kn'];
+const ALLOWED_PROFILE_FIELDS = ['name', 'phone', 'location', 'avatar', 'preferredLanguage'];
 const PROTECTED_PROFILE_FIELDS = ['email', 'password', 'role', '_id', 'id', 'tokenVersion'];
 
 const normalizeEmail = (email) =>
@@ -21,6 +22,14 @@ export const register = async (req, res, next) => {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
     const location = typeof req.body?.location === 'string' ? req.body.location.trim() : '';
+    const rawPreferredLanguage =
+      typeof req.body?.preferredLanguage === 'string'
+        ? req.body.preferredLanguage.trim().toLowerCase()
+        : undefined;
+    const preferredLanguage =
+      rawPreferredLanguage && ALLOWED_LANGUAGES.includes(rawPreferredLanguage)
+        ? rawPreferredLanguage
+        : 'en';
 
     if (!name || !email || !password) {
       return next(
@@ -59,6 +68,7 @@ export const register = async (req, res, next) => {
       password,
       phone,
       location,
+      preferredLanguage,
     });
 
     const token = signAuthToken(user);
@@ -209,6 +219,16 @@ export const updateProfile = async (req, res, next) => {
       return next(
         new AppError('Name must be at least 2 characters.', 400, 'VALIDATION_ERROR')
       );
+    }
+
+    if (Object.prototype.hasOwnProperty.call(updates, 'preferredLanguage')) {
+      const normalizedLang = updates.preferredLanguage.toLowerCase();
+      if (!ALLOWED_LANGUAGES.includes(normalizedLang)) {
+        return next(
+          new AppError('preferredLanguage must be "en" or "kn".', 400, 'VALIDATION_ERROR')
+        );
+      }
+      updates.preferredLanguage = normalizedLang;
     }
 
     if (updates.avatar) {

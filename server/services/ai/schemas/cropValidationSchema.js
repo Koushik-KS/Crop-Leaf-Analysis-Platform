@@ -1,6 +1,7 @@
 import { Type } from '@google/genai';
 import { SUPPORTED_CROPS, UNSUPPORTED_CROP_MESSAGE } from '../../../config/constants.js';
 import AppError from '../../../utils/AppError.js';
+import { normalizeLanguage } from '../languageUtils.js';
 
 export const VALIDATION_STATUSES = [
   'VALID',
@@ -20,6 +21,25 @@ const STATUS_MESSAGES = {
     'Unable to Identify Crop. The uploaded image could not be reliably identified. Please upload a clearer image showing the plant leaves.',
   UNCERTAIN:
     'Unable to reliably identify the crop from this image. Please upload a clearer, closer photo showing the plant leaves.',
+};
+
+const STATUS_MESSAGES_KN = {
+  UNSUPPORTED_CROP:
+    'ಬೆಂಬಲವಿಲ್ಲದ ಬೆಳೆ ಪತ್ತೆಯಾಗಿದೆ. KisanVision AI ಪ್ರಸ್ತುತ ಕಾಫಿ, ಕರಿಮೆಣಸು, ಶುಂಠಿ, ಏಲಕ್ಕಿ ಮತ್ತು ಅಡಿಕೆ ಬೆಳೆಗಳನ್ನು ಮಾತ್ರ ಬೆಂಬಲಿಸುತ್ತದೆ.',
+  NOT_A_PLANT:
+    'ಚಿತ್ರವನ್ನು ಗುರುತಿಸಲಾಗಲಿಲ್ಲ. ಮುಂದುವರಿಯಲು ಕಾಫಿ, ಕರಿಮೆಣಸು, ಶುಂಠಿ, ಏಲಕ್ಕಿ ಅಥವಾ ಅಡಿಕೆ ಗಿಡದ ಸ್ಪಷ್ಟ ಎಲೆ ಅಥವಾ ಸಸ್ಯದ ಚಿತ್ರವನ್ನು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.',
+  UNCLEAR_IMAGE:
+    'ಬೆಳೆಯನ್ನು ಗುರುತಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸಸ್ಯದ ಎಲೆಗಳು ಸ್ಪಷ್ಟವಾಗಿ ಕಾಣುವ ಉತ್ತಮ ಗುಣಮಟ್ಟದ ಚಿತ್ರವನ್ನು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.',
+  UNCERTAIN:
+    'ಈ ಚಿತ್ರದಿಂದ ಬೆಳೆಯನ್ನು ನಿಖರವಾಗಿ ಗುರುತಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸಸ್ಯದ ಎಲೆಗಳ ಸ್ಪಷ್ಟ ಮತ್ತು ಹತ್ತಿರದ ಫೋಟೋವನ್ನು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.',
+};
+
+const CROP_LABELS_KN = {
+  Coffee: 'ಕಾಫಿ (Coffee)',
+  'Black Pepper': 'ಕರಿಮೆಣಸು (Black Pepper)',
+  Ginger: 'ಶುಂಠಿ (Ginger)',
+  Cardamom: 'ಏಲಕ್ಕಿ (Cardamom)',
+  Arecanut: 'ಅಡಿಕೆ (Arecanut)',
 };
 
 /**
@@ -86,7 +106,8 @@ const normalizeSupportedCrop = (cropValue) => {
  * Strictly validate and normalize raw Gemini output on the backend.
  * Never trusts raw AI output without verifying types, enums, bounds, and crop constraints.
  */
-export const validateCropValidationResponse = (raw) => {
+export const validateCropValidationResponse = (raw, language = 'en') => {
+  const isKn = normalizeLanguage(language) === 'kn';
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AppError(
       'AI returned an invalid validation structure.',
@@ -154,11 +175,17 @@ export const validateCropValidationResponse = (raw) => {
     } else if (imageQuality === 'POOR') {
       finalStatus = 'UNCLEAR_IMAGE';
       finalReason =
-        finalReason || 'Image quality is too poor for reliable downstream analysis.';
+        finalReason ||
+        (isKn
+          ? 'ಮುಂದಿನ ವಿಶ್ಲೇಷಣೆಗೆ ಚಿತ್ರದ ಗುಣಮಟ್ಟ ತುಂಬಾ ಕಡಿಮೆಯಾಗಿದೆ.'
+          : 'Image quality is too poor for reliable downstream analysis.');
     } else if (normalizedConfidence < 55) {
       finalStatus = 'UNCERTAIN';
       finalReason =
-        finalReason || 'Crop identification confidence is too low to proceed reliably.';
+        finalReason ||
+        (isKn
+          ? 'ಬೆಳೆಯನ್ನು ನಿಖರವಾಗಿ ಗುರುತಿಸಲು ಆತ್ಮವಿಶ್ವಾಸ ಮಟ್ಟ ಕಡಿಮೆಯಾಗಿದೆ.'
+          : 'Crop identification confidence is too low to proceed reliably.');
     }
   }
 
@@ -172,8 +199,12 @@ export const validateCropValidationResponse = (raw) => {
 
   const message =
     finalStatus === 'VALID'
-      ? `${finalCrop} plant identified and image is suitable for further analysis.`
-      : STATUS_MESSAGES[finalStatus];
+      ? isKn
+        ? `${CROP_LABELS_KN[finalCrop] || finalCrop} ಸಸ್ಯವನ್ನು ಗುರುತಿಸಲಾಗಿದೆ ಮತ್ತು ಚಿತ್ರ ವಿಶ್ಲೇಷಣೆಗೆ ಸೂಕ್ತವಾಗಿದೆ.`
+        : `${finalCrop} plant identified and image is suitable for further analysis.`
+      : isKn
+        ? STATUS_MESSAGES_KN[finalStatus]
+        : STATUS_MESSAGES[finalStatus];
 
   return {
     success: true,

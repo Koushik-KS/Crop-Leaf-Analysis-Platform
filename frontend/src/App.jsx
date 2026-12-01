@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider } from './context/AuthContext';
+import { LanguageProvider } from './context/LanguageContext';
 import { ProtectedRoute, PublicOnlyRoute } from './components/auth/RouteGuards';
 import DashboardLayout from './layouts/DashboardLayout';
 import LoginPage from './pages/LoginPage';
@@ -18,27 +19,29 @@ const App = () => {
   return (
     <ToastProvider>
       <AuthProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<PublicOnlyRoute />}>
-              <Route path={ROUTES.LOGIN} element={<LoginPage />} />
-              <Route path={ROUTES.REGISTER} element={<RegisterPage />} />
-            </Route>
-
-            <Route element={<ProtectedRoute />}>
-              <Route element={<DashboardLayout />}>
-                <Route path={ROUTES.HOME} element={<HomePage />} />
-                <Route path={ROUTES.DISEASE_DETECTION} element={<DiseaseDetectionPage />} />
-                <Route path={ROUTES.PLANT_IDENTIFICATION} element={<PlantIdentificationPage />} />
-                <Route path={ROUTES.MULTI_IMAGE_ANALYSIS} element={<MultiImageAnalysisPage />} />
-                <Route path={ROUTES.WEATHER_PREDICTION} element={<WeatherPredictionPage />} />
-                <Route path={ROUTES.HISTORY} element={<HistoryPage />} />
-                <Route path={ROUTES.PROFILE} element={<ProfilePage />} />
-                <Route path="*" element={<Navigate to={ROUTES.HOME} replace />} />
+        <LanguageProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route element={<PublicOnlyRoute />}>
+                <Route path={ROUTES.LOGIN} element={<LoginPage />} />
+                <Route path={ROUTES.REGISTER} element={<RegisterPage />} />
               </Route>
-            </Route>
-          </Routes>
-        </BrowserRouter>
+
+              <Route element={<ProtectedRoute />}>
+                <Route element={<DashboardLayout />}>
+                  <Route path={ROUTES.HOME} element={<HomePage />} />
+                  <Route path={ROUTES.DISEASE_DETECTION} element={<DiseaseDetectionPage />} />
+                  <Route path={ROUTES.PLANT_IDENTIFICATION} element={<PlantIdentificationPage />} />
+                  <Route path={ROUTES.MULTI_IMAGE_ANALYSIS} element={<MultiImageAnalysisPage />} />
+                  <Route path={ROUTES.WEATHER_PREDICTION} element={<WeatherPredictionPage />} />
+                  <Route path={ROUTES.HISTORY} element={<HistoryPage />} />
+                  <Route path={ROUTES.PROFILE} element={<ProfilePage />} />
+                  <Route path="*" element={<Navigate to={ROUTES.HOME} replace />} />
+                </Route>
+              </Route>
+            </Routes>
+          </BrowserRouter>
+        </LanguageProvider>
       </AuthProvider>
     </ToastProvider>
   );

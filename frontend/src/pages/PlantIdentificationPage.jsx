@@ -8,10 +8,12 @@ import {
   FiHelpCircle,
   FiInfo,
   FiList,
+  FiMessageSquare,
   FiRefreshCw,
   FiSearch,
   FiXCircle,
 } from 'react-icons/fi';
+import ContextAiChat from '../components/ai/ContextAiChat';
 import Card from '../components/common/Card';
 import ImageUploader from '../components/common/ImageUploader';
 import Tabs from '../components/common/Tabs';
@@ -19,50 +21,42 @@ import EmptyState from '../components/common/EmptyState';
 import SupportedCropsBar from '../components/common/SupportedCropsBar';
 import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { runPlantIdentification } from '../services/aiService';
 
-const PLANT_TABS = [
-  { id: 'info', label: 'Plant Information', icon: FiInfo },
-  { id: 'details', label: 'Key Details', icon: FiList },
-  { id: 'uses', label: 'Uses & Importance', icon: FiBookOpen },
+const PLANT_TAB_DEFS = [
+  { id: 'info', labelKey: 'plant.tabInfo', icon: FiInfo },
+  { id: 'details', labelKey: 'plant.tabDetails', icon: FiList },
+  { id: 'uses', labelKey: 'plant.tabUses', icon: FiBookOpen },
+  { id: 'chat', labelKey: 'plant.tabChat', icon: FiMessageSquare },
 ];
 
 const VALIDATION_META = {
   VALID: {
     badgeVariant: 'success',
-    badgeLabel: 'Validated Crop',
     icon: FiCheckCircle,
     toneClass: 'kv-alert-info',
-    heading: 'Crop Validated Successfully',
   },
   UNSUPPORTED_CROP: {
     badgeVariant: 'danger',
-    badgeLabel: 'Unsupported Crop',
     icon: FiXCircle,
     toneClass: 'kv-alert-danger',
-    heading: 'Unsupported Crop Detected',
   },
   NOT_A_PLANT: {
     badgeVariant: 'danger',
-    badgeLabel: 'Not a Plant',
     icon: FiXCircle,
     toneClass: 'kv-alert-danger',
-    heading: 'Image Not Recognized',
   },
   UNCLEAR_IMAGE: {
     badgeVariant: 'warning',
-    badgeLabel: 'Unclear Image',
     icon: FiAlertTriangle,
     toneClass: 'kv-alert-warning',
-    heading: 'Unable to Identify Crop',
   },
   UNCERTAIN: {
     badgeVariant: 'warning',
-    badgeLabel: 'Uncertain',
     icon: FiHelpCircle,
     toneClass: 'kv-alert-warning',
-    heading: 'Crop Identification Uncertain',
   },
 };
 
@@ -97,6 +91,7 @@ const renderBulletList = (items, emptyText) => {
 
 const PlantIdentificationPage = () => {
   const { showToast } = useToast();
+  const { t, tCrop, tStatus } = useLanguage();
   const [files, setFiles] = useState([]);
   const [activeTab, setActiveTab] = useState('info');
   const [analyzing, setAnalyzing] = useState(false);
@@ -104,6 +99,11 @@ const PlantIdentificationPage = () => {
   const [plantIdentification, setPlantIdentification] = useState(null);
   const [savedRecord, setSavedRecord] = useState(null);
   const [apiError, setApiError] = useState('');
+
+  const plantTabs = PLANT_TAB_DEFS.map((tab) => ({
+    ...tab,
+    label: t(tab.labelKey),
+  }));
 
   const handleFilesChange = (nextFiles) => {
     setFiles(nextFiles);
@@ -131,20 +131,21 @@ const PlantIdentificationPage = () => {
       setSavedRecord(data?.record || null);
 
       if (data?.validation?.status !== 'VALID') {
-        showToast(data?.validation?.message || 'Image could not be validated.', 'info');
+        showToast(data?.validation?.message || t('plant.rejectedTitle'), 'info');
       } else if (data?.plantIdentification?.status === 'IDENTIFIED') {
-        showToast(`${data.plantIdentification.commonName} identified successfully.`, 'success');
+        showToast(
+          `${data.plantIdentification.commonName || tCrop(data.plantIdentification.crop)} — ${tStatus('IDENTIFIED')}`,
+          'success'
+        );
       } else {
-        showToast('Plant could not be reliably identified from this image.', 'info');
+        showToast(tStatus('UNCERTAIN'), 'info');
       }
     } catch (err) {
-      const rawMessage = err.message || 'Unable to identify plant. Please try again.';
+      const rawMessage = err.message || t('plant.identifyError');
       const isQuota =
         rawMessage.toLowerCase().includes('quota') ||
         rawMessage.toLowerCase().includes('rate limit');
-      const displayMessage = isQuota
-        ? 'Gemini AI quota or rate limit exceeded. Please wait before trying again.'
-        : rawMessage;
+      const displayMessage = isQuota ? t('multi.quotaWarning') : rawMessage;
       setApiError(displayMessage);
       showToast(displayMessage, 'error');
     } finally {
@@ -175,17 +176,17 @@ const PlantIdentificationPage = () => {
 
       <div className="kv-split-layout">
         <Card
-          title="Upload Plant Image"
-          subtitle="Identify whether the image belongs to one of the five supported crops."
+          title={t('plant.uploadCardTitle')}
+          subtitle={t('plant.uploadCardSub')}
           icon={FiSearch}
         >
           <ImageUploader
             files={files}
             onFilesChange={handleFilesChange}
-            title="Upload Plant or Leaf Image"
-            hint="Drag and drop or browse (JPG, JPEG, PNG, WEBP up to 10 MB)"
+            title={t('plant.uploaderTitle')}
+            hint={t('plant.uploaderHint')}
             primaryActionLabel={
-              analyzing ? 'Validating & Identifying Plant...' : 'Analyze Plant'
+              analyzing ? t('plant.identifyingBtn') : t('plant.identifyBtn')
             }
             onPrimaryAction={handleIdentifyClick}
             actionLoading={analyzing}
@@ -195,8 +196,8 @@ const PlantIdentificationPage = () => {
 
         <div className="kv-page-stack">
           <Card
-            title="AI Orchestrator & Validation Status"
-            subtitle="Crop Validation Agent runs before Plant Identification Agent."
+            title={t('plant.tabInfo')}
+            subtitle={t('plant.uploadCardSub')}
             icon={FiCpu}
             action={
               (validationResult || apiError) && (
@@ -207,7 +208,7 @@ const PlantIdentificationPage = () => {
                   disabled={analyzing}
                   onClick={handleReset}
                 >
-                  Try Another
+                  {t('plant.newIdentification')}
                 </Button>
               )
             }
@@ -229,7 +230,7 @@ const PlantIdentificationPage = () => {
                     icon={FiRefreshCw}
                     onClick={handleIdentifyClick}
                   >
-                    Retry
+                    {t('common.retry')}
                   </Button>
                 )}
               </div>
@@ -238,16 +239,8 @@ const PlantIdentificationPage = () => {
             {!validationResult && !apiError && (
               <EmptyState
                 icon={FiCpu}
-                title={
-                  analyzing
-                    ? 'Running Crop Validation & Plant Identification Agents...'
-                    : 'Awaiting Plant Image'
-                }
-                description={
-                  analyzing
-                    ? 'Step 1: Verifying supported crop and image clarity. Step 2: Running Plant Identification Agent if crop validation passes.'
-                    : 'Upload or capture a clear plant image and click Analyze Plant to begin.'
-                }
+                title={analyzing ? t('plant.identifyingBtn') : t('plant.emptyTitle')}
+                description={analyzing ? t('plant.progressText') : t('plant.emptyDesc')}
               />
             )}
 
@@ -273,19 +266,25 @@ const PlantIdentificationPage = () => {
                             : 'var(--kv-warning)'
                       }
                     />
-                    <h3 style={{ fontSize: 15, fontWeight: 700 }}>{validationMeta.heading}</h3>
+                    <h3 style={{ fontSize: 15, fontWeight: 700 }}>
+                      {tStatus(validationResult.status)}
+                    </h3>
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <Badge variant={validationMeta.badgeVariant}>{validationMeta.badgeLabel}</Badge>
+                    <Badge variant={validationMeta.badgeVariant}>
+                      {tStatus(validationResult.status)}
+                    </Badge>
                     {validationResult.crop && (
-                      <Badge variant="success">Crop: {validationResult.crop}</Badge>
+                      <Badge variant="success">
+                        {t('common.crop')}: {tCrop(validationResult.crop)}
+                      </Badge>
                     )}
                     <Badge variant={QUALITY_BADGE[validationResult.imageQuality] || 'neutral'}>
-                      Quality: {validationResult.imageQuality}
+                      {t('common.quality')}: {tStatus(validationResult.imageQuality)}
                     </Badge>
                     <Badge variant="info">
-                      Validation Confidence: {validationResult.confidence}%
+                      {t('common.confidence')}: {validationResult.confidence}%
                     </Badge>
                   </div>
                 </div>
@@ -296,7 +295,7 @@ const PlantIdentificationPage = () => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <span style={{ fontWeight: 600 }}>{validationResult.message}</span>
                       {validationResult.reason && (
-                        <span style={{ fontSize: 12 }}>Reason: {validationResult.reason}</span>
+                        <span style={{ fontSize: 12 }}>{validationResult.reason}</span>
                       )}
                     </div>
                   </div>
@@ -307,11 +306,11 @@ const PlantIdentificationPage = () => {
 
           {(!validationResult || validationResult.status === 'VALID') && (
             <Card
-              title="Identification Result"
+              title={t('plant.tabInfo')}
               subtitle={
                 plantIdentification
-                  ? `Analyzed by ${plantIdentification.agent}`
-                  : 'Common name, scientific name, identifying features, and agricultural overview.'
+                  ? `${plantIdentification.agent}`
+                  : t('plant.emptyDesc')
               }
               icon={FiInfo}
               action={
@@ -327,7 +326,7 @@ const PlantIdentificationPage = () => {
                           : FiHelpCircle
                       }
                     >
-                      {plantIdentification.status === 'IDENTIFIED' ? 'Identified' : 'Uncertain'}
+                      {tStatus(plantIdentification.status)}
                     </Badge>
                     {savedRecord?.id && (
                       <Badge
@@ -335,9 +334,7 @@ const PlantIdentificationPage = () => {
                           savedRecord.storageStatus === 'STORED' ? 'neutral' : 'warning'
                         }
                       >
-                        {savedRecord.storageStatus === 'STORED'
-                          ? 'Saved to History'
-                          : 'Saved (Image Storage Unavailable)'}
+                        {t('common.savedRecordId')}: {savedRecord.id.slice(-6)}
                       </Badge>
                     )}
                   </div>
@@ -347,8 +344,8 @@ const PlantIdentificationPage = () => {
               {!plantIdentification ? (
                 <EmptyState
                   icon={FiInfo}
-                  title="Awaiting Plant Identification"
-                  description="Upload an image of Coffee, Black Pepper, Ginger, Cardamom, or Arecanut to view common name, scientific name, confidence, and botanical description."
+                  title={t('plant.emptyTitle')}
+                  description={t('plant.emptyDesc')}
                 />
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -367,26 +364,28 @@ const PlantIdentificationPage = () => {
                   >
                     <div>
                       <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                        {plantIdentification.scientificName || 'Botanical Identification'}
+                        {plantIdentification.scientificName || t('common.scientificName')}
                       </div>
                       <h3 style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
                         {plantIdentification.status === 'IDENTIFIED'
                           ? plantIdentification.commonName
-                          : 'Uncertain Plant Identification'}
+                          : tStatus('UNCERTAIN')}
                       </h3>
                     </div>
 
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {plantIdentification.crop && (
-                        <Badge variant="success">Crop: {plantIdentification.crop}</Badge>
+                        <Badge variant="success">
+                          {t('common.crop')}: {tCrop(plantIdentification.crop)}
+                        </Badge>
                       )}
                       <Badge variant="info">
-                        AI Confidence: {plantIdentification.confidence}%
+                        {t('common.confidence')}: {plantIdentification.confidence}%
                       </Badge>
                     </div>
                   </div>
 
-                  <Tabs tabs={PLANT_TABS} activeTab={activeTab} onChange={setActiveTab} />
+                  <Tabs tabs={plantTabs} activeTab={activeTab} onChange={setActiveTab} />
 
                   {activeTab === 'info' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -400,10 +399,12 @@ const PlantIdentificationPage = () => {
                           }}
                         >
                           <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                            Crop Name
+                            {t('common.crop')}
                           </div>
                           <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
-                            {plantIdentification.crop || 'Uncertain'}
+                            {plantIdentification.crop
+                              ? tCrop(plantIdentification.crop)
+                              : tStatus('UNCERTAIN')}
                           </div>
                         </div>
 
@@ -416,10 +417,10 @@ const PlantIdentificationPage = () => {
                           }}
                         >
                           <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                            Common Name
+                            {t('common.commonName')}
                           </div>
                           <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>
-                            {plantIdentification.commonName || 'Not Reliably Identified'}
+                            {plantIdentification.commonName || tStatus('UNCERTAIN')}
                           </div>
                         </div>
 
@@ -432,7 +433,7 @@ const PlantIdentificationPage = () => {
                           }}
                         >
                           <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                            Scientific Name
+                            {t('common.scientificName')}
                           </div>
                           <div
                             style={{
@@ -442,14 +443,14 @@ const PlantIdentificationPage = () => {
                               marginTop: 2,
                             }}
                           >
-                            {plantIdentification.scientificName || 'Not Specified'}
+                            {plantIdentification.scientificName || t('common.unavailable')}
                           </div>
                         </div>
                       </div>
 
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                          Plant Description
+                          {t('plant.botanicalDescription')}
                         </h4>
                         <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                           {plantIdentification.plantDescription}
@@ -463,21 +464,21 @@ const PlantIdentificationPage = () => {
                       <div className="kv-grid-2">
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Visual Identification Characteristics
+                            {t('plant.visualCharacteristics')}
                           </h4>
                           {renderBulletList(
                             plantIdentification.visualCharacteristics,
-                            'No specific visual characteristics recorded.'
+                            t('plant.noCharacteristics')
                           )}
                         </div>
 
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Key Identifying Traits
+                            {t('plant.keyTraits')}
                           </h4>
                           {renderBulletList(
                             plantIdentification.keyTraits,
-                            'No key botanical traits available.'
+                            t('plant.noKeyTraits')
                           )}
                         </div>
                       </div>
@@ -486,7 +487,7 @@ const PlantIdentificationPage = () => {
                         <div className="kv-alert kv-alert-info">
                           <FiInfo size={16} style={{ flexShrink: 0, marginTop: 2 }} />
                           <span>
-                            <strong>Suitable Growing Context:</strong>{' '}
+                            <strong>{t('plant.suitableGrowing')}:</strong>{' '}
                             {plantIdentification.suitableGrowingInfo}
                           </span>
                         </div>
@@ -498,7 +499,7 @@ const PlantIdentificationPage = () => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                          Agricultural Importance
+                          {t('plant.agriculturalImportance')}
                         </h4>
                         <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                           {plantIdentification.agriculturalImportance}
@@ -508,25 +509,34 @@ const PlantIdentificationPage = () => {
                       <div className="kv-grid-2">
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Common Uses
+                            {t('plant.commonUses')}
                           </h4>
                           {renderBulletList(
                             plantIdentification.commonUses,
-                            'No common uses listed.'
+                            t('plant.noCommonUses')
                           )}
                         </div>
 
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>
-                            Useful Crop Information
+                            {t('plant.usefulCropInfo')}
                           </h4>
                           {renderBulletList(
                             plantIdentification.usefulCropInfo,
-                            'No additional crop information available.'
+                            t('plant.noUsefulInfo')
                           )}
                         </div>
                       </div>
                     </div>
+                  )}
+
+                  {activeTab === 'chat' && (
+                    <ContextAiChat
+                      contextType="plant_identification"
+                      recordId={savedRecord?.id || null}
+                      analysisContext={plantIdentification}
+                      sessionKey={`plant-live:${savedRecord?.id || `${plantIdentification.crop}-${plantIdentification.status}`}`}
+                    />
                   )}
                 </div>
               )}

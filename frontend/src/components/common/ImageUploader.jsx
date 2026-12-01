@@ -10,19 +10,23 @@ import {
 import Button from './Button';
 import { formatBytes, validateImageFile } from '../../utils/fileValidation';
 import { MAX_BATCH_IMAGES } from '../../utils/constants';
+import { useLanguage } from '../../context/LanguageContext';
 
 const ImageUploader = ({
   multiple = false,
   maxFiles = MAX_BATCH_IMAGES,
   files = [],
   onFilesChange,
-  title = 'Upload Crop Image',
-  hint = 'Drag and drop or browse (JPG, JPEG, PNG, WEBP up to 10 MB)',
+  title,
+  hint,
   primaryActionLabel,
   onPrimaryAction,
   actionDisabled = false,
   actionLoading = false,
 }) => {
+  const { t } = useLanguage();
+  const resolvedTitle = title || t('uploader.defaultTitle');
+  const resolvedHint = hint || t('uploader.defaultHint');
   const inputRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -88,7 +92,7 @@ const ImageUploader = ({
     if (multiple) {
       const combined = [...files, ...validEntries];
       if (combined.length > maxFiles) {
-        setValidationError(`Maximum ${maxFiles} images allowed per batch.`);
+        setValidationError(t('uploader.maxFilesError', { max: maxFiles }));
         const trimmed = combined.slice(0, maxFiles);
         combined.slice(maxFiles).forEach((entry) => URL.revokeObjectURL(entry.previewUrl));
         onFilesChange(trimmed);
@@ -121,7 +125,7 @@ const ImageUploader = ({
     setCameraOpen(true);
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError('Camera capture is not supported in this browser.');
+      setCameraError(t('uploader.cameraUnsupported'));
       return;
     }
 
@@ -135,7 +139,7 @@ const ImageUploader = ({
         videoRef.current.srcObject = stream;
       }
     } catch (err) {
-      setCameraError(err.message || 'Unable to access camera permission.');
+      setCameraError(err.message || t('uploader.cameraPermissionError'));
     }
   };
 
@@ -202,8 +206,8 @@ const ImageUploader = ({
           <div className="kv-dropzone-icon">
             <FiImage size={24} />
           </div>
-          <div className="kv-dropzone-title">{title}</div>
-          <div className="kv-dropzone-hint">{hint}</div>
+          <div className="kv-dropzone-title">{resolvedTitle}</div>
+          <div className="kv-dropzone-hint">{resolvedHint}</div>
 
           <div className="kv-upload-actions">
             <Button
@@ -213,7 +217,7 @@ const ImageUploader = ({
               disabled={actionLoading}
               onClick={() => inputRef.current?.click()}
             >
-              {multiple ? 'Choose Images' : 'Choose Image'}
+              {multiple ? t('uploader.chooseImages') : t('uploader.chooseImage')}
             </Button>
             <Button
               variant="secondary"
@@ -222,7 +226,7 @@ const ImageUploader = ({
               disabled={actionLoading}
               onClick={openCamera}
             >
-              Open Camera
+              {t('uploader.openCamera')}
             </Button>
           </div>
         </div>
@@ -253,7 +257,7 @@ const ImageUploader = ({
               disabled={actionLoading}
               onClick={() => handleRemoveFile(files[0].id)}
             >
-              Remove
+              {t('uploader.remove')}
             </Button>
           </div>
         </div>
@@ -270,7 +274,7 @@ const ImageUploader = ({
             }}
           >
             <span style={{ fontSize: 13, fontWeight: 600 }}>
-              Selected Images ({files.length} / {maxFiles})
+              {t('uploader.selectedImages')} ({files.length} / {maxFiles})
             </span>
             <Button
               variant="ghost"
@@ -279,7 +283,7 @@ const ImageUploader = ({
               disabled={actionLoading}
               onClick={handleClearAll}
             >
-              Clear All
+              {t('uploader.clearAll')}
             </Button>
           </div>
 
@@ -319,13 +323,13 @@ const ImageUploader = ({
         <div className="kv-modal-backdrop" role="dialog" aria-modal="true">
           <div className="kv-modal">
             <div className="kv-modal-header">
-              <h3 style={{ fontSize: 16, fontWeight: 700 }}>Capture Crop Photo</h3>
+              <h3 style={{ fontSize: 16, fontWeight: 700 }}>{t('uploader.captureTitle')}</h3>
               <button
                 type="button"
                 className="kv-btn-ghost"
                 style={{ border: 'none', padding: 4, borderRadius: 6 }}
                 onClick={closeCamera}
-                aria-label="Close camera"
+                aria-label={t('common.close')}
               >
                 <FiX size={18} />
               </button>
@@ -342,11 +346,11 @@ const ImageUploader = ({
 
             <div className="kv-modal-footer">
               <Button variant="secondary" onClick={closeCamera}>
-                Cancel
+                {t('common.cancel')}
               </Button>
               {!cameraError && (
                 <Button variant="primary" icon={FiCamera} onClick={capturePhoto}>
-                  Capture Photo
+                  {t('uploader.captureBtn')}
                 </Button>
               )}
             </div>

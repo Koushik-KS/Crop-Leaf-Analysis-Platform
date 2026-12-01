@@ -44,6 +44,11 @@ const userSchema = new mongoose.Schema(
       maxlength: [500, 'Avatar URL cannot exceed 500 characters'],
       default: '',
     },
+    preferredLanguage: {
+      type: String,
+      enum: ['en', 'kn'],
+      default: 'en',
+    },
     tokenVersion: {
       type: Number,
       default: 0,
@@ -102,6 +107,7 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     phone: this.phone || '',
     location: this.location || '',
     avatar: this.avatar || '',
+    preferredLanguage: this.preferredLanguage === 'kn' ? 'kn' : 'en',
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

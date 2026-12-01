@@ -10,10 +10,13 @@ import {
 } from 'react-icons/fi';
 import { ROUTES } from '../../utils/constants';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
+import LanguageSelector from '../common/LanguageSelector';
 
 const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useLanguage();
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
 
   useEffect(() => {
@@ -30,7 +33,7 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) =
           type="button"
           className="kv-menu-trigger"
           onClick={onMenuClick}
-          aria-label="Open navigation menu"
+          aria-label={t('nav.openMenu')}
         >
           <FiMenu size={20} />
         </button>
@@ -40,7 +43,7 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) =
             type="button"
             className="kv-back-btn"
             onClick={() => navigate(ROUTES.HOME)}
-            aria-label="Back to Home"
+            aria-label={t('common.backToDashboard')}
           >
             <FiArrowLeft size={16} />
           </button>
@@ -50,11 +53,13 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) =
       </div>
 
       <div className="kv-topbar-right">
+        <LanguageSelector compact />
+
         <button
           type="button"
           className={`kv-api-pill kv-api-pill-btn ${isOnline ? 'online' : isChecking ? '' : 'offline'}`}
-          title="Open System & LLM Settings"
-          aria-label="Open System & LLM Settings"
+          title={t('nav.openSettings')}
+          aria-label={t('nav.openSettings')}
           onClick={onApiStatusClick}
         >
           {isOnline ? (
@@ -66,10 +71,10 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) =
           )}
           <span className="kv-api-pill-label">
             {isOnline
-              ? 'API Connected'
+              ? t('nav.apiConnected')
               : isChecking
-                ? 'Checking...'
-                : 'API Disconnected'}
+                ? t('nav.checkingApi')
+                : t('nav.apiDisconnected')}
           </span>
         </button>
 
@@ -77,7 +82,7 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) =
           type="button"
           className="kv-user-chip"
           onClick={() => navigate(ROUTES.PROFILE)}
-          aria-label="Open user profile"
+          aria-label={t('nav.openProfile')}
         >
           <span className="kv-user-avatar-sm">
             {user?.avatar && !avatarLoadFailed ? (
@@ -91,7 +96,7 @@ const Topbar = ({ title, showBack, onMenuClick, apiHealth, onApiStatusClick }) =
               <FiUser size={15} />
             )}
           </span>
-          <span className="kv-user-chip-name">{user?.name || 'Profile'}</span>
+          <span className="kv-user-chip-name">{user?.name || t('nav.profile')}</span>
         </button>
       </div>
     </header>

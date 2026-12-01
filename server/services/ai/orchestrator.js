@@ -1,10 +1,12 @@
 import { SUPPORTED_CROPS } from '../../config/constants.js';
 import AppError from '../../utils/AppError.js';
 import { runCropValidationAgent } from './agents/cropValidationAgent.js';
+import { runContextualChatAgent } from './agents/contextualChatAgent.js';
 import { runDiseaseDetectionAgent } from './agents/diseaseDetectionAgent.js';
 import { runMultiImageAgent } from './agents/multiImageAgent.js';
 import { runPlantIdentificationAgent } from './agents/plantIdentificationAgent.js';
 import { runWeatherIntelligenceAgent } from './agents/weatherAgent.js';
+import { normalizeLanguage } from './languageUtils.js';
 
 export const AI_TASKS = {
   CROP_VALIDATION: 'CROP_VALIDATION',
@@ -12,6 +14,7 @@ export const AI_TASKS = {
   PLANT_IDENTIFICATION: 'PLANT_IDENTIFICATION',
   MULTI_IMAGE_ANALYSIS: 'MULTI_IMAGE_ANALYSIS',
   WEATHER_INTELLIGENCE: 'WEATHER_INTELLIGENCE',
+  CONTEXTUAL_CHAT: 'CONTEXTUAL_CHAT',
 };
 
 const isValidationAccepted = (validation) =>
@@ -29,8 +32,16 @@ const isValidationAccepted = (validation) =>
  * and returns normalized structured responses.
  */
 export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
-  const { imageBuffer, mimeType, items, geminiConfig, timeoutMs, abortSignal } =
-    payload || {};
+  const {
+    imageBuffer,
+    mimeType,
+    items,
+    geminiConfig,
+    timeoutMs,
+    abortSignal,
+    language: rawLanguage,
+  } = payload || {};
+  const language = normalizeLanguage(rawLanguage);
   const validateCrop = deps.validateCropAgent || runCropValidationAgent;
   const detectDisease = deps.detectDiseaseAgent || runDiseaseDetectionAgent;
   const identifyPlant = deps.identifyPlantAgent || runPlantIdentificationAgent;
@@ -44,7 +55,14 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
         'INVALID_ORCHESTRATOR_INPUT'
       );
     }
-    return validateCrop({ imageBuffer, mimeType, geminiConfig, timeoutMs, abortSignal });
+    return validateCrop({
+      imageBuffer,
+      mimeType,
+      language,
+      geminiConfig,
+      timeoutMs,
+      abortSignal,
+    });
   }
 
   if (taskType === AI_TASKS.DISEASE_DETECTION) {
@@ -60,6 +78,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
     const validation = await validateCrop({
       imageBuffer,
       mimeType,
+      language,
       geminiConfig,
       timeoutMs,
       abortSignal,
@@ -78,6 +97,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       imageBuffer,
       mimeType,
       crop: validation.crop,
+      language,
       geminiConfig,
       timeoutMs,
       abortSignal,
@@ -103,6 +123,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
     const validation = await validateCrop({
       imageBuffer,
       mimeType,
+      language,
       geminiConfig,
       timeoutMs,
       abortSignal,
@@ -121,6 +142,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       imageBuffer,
       mimeType,
       crop: validation.crop,
+      language,
       geminiConfig,
       timeoutMs,
       abortSignal,
@@ -136,17 +158,23 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
   if (taskType === AI_TASKS.MULTI_IMAGE_ANALYSIS) {
     return runMultiImageAgent({
       items,
+      language,
       runSingleImageAnalysis: (singlePayload) =>
         orchestrateAIWorkflow(
           AI_TASKS.DISEASE_DETECTION,
-          { ...singlePayload, geminiConfig, timeoutMs, abortSignal },
+          { ...singlePayload, language, geminiConfig, timeoutMs, abortSignal },
           deps
         ),
     });
   }
 
   if (taskType === AI_TASKS.WEATHER_INTELLIGENCE) {
-    return analyzeWeather(payload);
+    return analyzeWeather({ ...payload, language });
+  }
+
+  if (taskType === AI_TASKS.CONTEXTUAL_CHAT) {
+    const chatAgent = deps.contextualChatAgent || runContextualChatAgent;
+    return chatAgent({ ...payload, language, geminiConfig, timeoutMs, abortSignal });
   }
 
   throw new AppError(

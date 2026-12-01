@@ -18,6 +18,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import { useToast } from '../../context/ToastContext';
+import { useLanguage } from '../../context/LanguageContext';
 import {
   fetchSystemSettings,
   removeCustomGeminiKey,
@@ -28,8 +29,8 @@ import Badge from '../common/Badge';
 import Button from '../common/Button';
 import ConfirmModal from '../common/ConfirmModal';
 
-const formatUptime = (seconds) => {
-  if (typeof seconds !== 'number' || seconds < 0) return 'Unavailable';
+const formatUptime = (seconds, unavailable = 'Unavailable') => {
+  if (typeof seconds !== 'number' || seconds < 0) return unavailable;
   if (seconds < 60) return `${seconds}s`;
   const mins = Math.floor(seconds / 60);
   if (mins < 60) return `${mins}m ${seconds % 60}s`;
@@ -39,6 +40,7 @@ const formatUptime = (seconds) => {
 
 const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) => {
   const { showToast } = useToast();
+  const { t } = useLanguage();
 
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -228,19 +230,19 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
     infra?.apiStatus === 'ONLINE' || apiHealth?.status === 'online';
   const dbStatusLabel =
     db?.status === 'CONNECTED'
-      ? 'MongoDB Connected'
+      ? `MongoDB ${t('settings.connected')}`
       : db?.status === 'DISCONNECTED'
-        ? 'MongoDB Disconnected'
+        ? `MongoDB ${t('settings.disconnected')}`
         : apiHealth?.data?.capabilities?.databaseConnected
-          ? 'MongoDB Connected'
-          : 'MongoDB Status Unavailable';
+          ? `MongoDB ${t('settings.connected')}`
+          : t('common.unavailable');
 
   const cloudinaryBadge =
     cloud?.status === 'CONNECTED'
-      ? { variant: 'success', label: 'Connected' }
+      ? { variant: 'success', label: t('settings.connected') }
       : cloud?.status === 'DISCONNECTED'
-        ? { variant: 'danger', label: 'Verification Failed' }
-        : { variant: 'warning', label: 'Not Configured' };
+        ? { variant: 'danger', label: t('settings.offline') }
+        : { variant: 'warning', label: t('settings.notConfigured') };
 
   return (
     <>
@@ -263,10 +265,10 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
               </span>
               <div>
                 <h2 id="kv-settings-modal-title" style={{ fontSize: 18, fontWeight: 700 }}>
-                  System &amp; LLM Settings
+                  {t('settings.title')}
                 </h2>
                 <p style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                  Live infrastructure status, Cloudinary storage check, and per-user Gemini key
+                  {t('settings.subtitle')}
                 </p>
               </div>
             </div>
@@ -281,7 +283,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                 disabled={busy}
                 onClick={() => loadSettings(true)}
               >
-                Check Status
+                {t('settings.refreshStatus')}
               </Button>
               <button
                 type="button"
@@ -289,7 +291,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                 style={{ border: 'none', padding: 6, borderRadius: 8 }}
                 onClick={onClose}
                 disabled={busy}
-                aria-label="Close System & LLM Settings"
+                aria-label={t('common.close')}
               >
                 <FiX size={18} />
               </button>
@@ -300,7 +302,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
             {loading && !settingsData && (
               <div className="kv-weather-loading" style={{ padding: '20px 0' }}>
                 <FiLoader size={22} className="kv-spin" color="var(--kv-primary)" />
-                <span>Checking backend API, MongoDB, Cloudinary, and Gemini settings...</span>
+                <span>{t('common.loading')}</span>
               </div>
             )}
 
@@ -321,7 +323,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                   icon={FiRefreshCw}
                   onClick={() => loadSettings(true)}
                 >
-                  Retry
+                  {t('common.retry')}
                 </Button>
               </div>
             )}
@@ -329,19 +331,19 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
             {/* Section 1: Infrastructure, Database & Cloudinary Status */}
             <div className="kv-settings-section">
               <h3 className="kv-settings-section-title">
-                <FiServer size={15} color="var(--kv-primary)" /> Infrastructure, Database &amp; Storage Status
+                <FiServer size={15} color="var(--kv-primary)" /> {t('settings.infraTitle')}
               </h3>
 
               <div className="kv-settings-infra-grid">
                 <div className="kv-settings-status-tile">
-                  <span className="kv-settings-tile-label">Backend API</span>
+                  <span className="kv-settings-tile-label">{t('settings.backendApi')}</span>
                   <div className="kv-settings-tile-row">
                     <Badge variant={isBackendOnline ? 'success' : 'danger'}>
-                      {isBackendOnline ? 'Online' : 'Offline'}
+                      {isBackendOnline ? t('settings.online') : t('settings.offline')}
                     </Badge>
                     {infra && (
                       <span className="kv-settings-tile-meta">
-                        {infra.environment} • {formatUptime(infra.uptimeSeconds)}
+                        {infra.environment} • {formatUptime(infra.uptimeSeconds, t('common.unavailable'))}
                       </span>
                     )}
                   </div>
@@ -349,7 +351,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
                 <div className="kv-settings-status-tile">
                   <span className="kv-settings-tile-label">
-                    <FiDatabase size={13} /> Database Status
+                    <FiDatabase size={13} /> {t('settings.mongodbStatus')}
                   </span>
                   <div className="kv-settings-tile-row">
                     <Badge
@@ -369,7 +371,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
                 <div className="kv-settings-status-tile">
                   <span className="kv-settings-tile-label">
-                    <FiCloud size={13} /> Cloudinary Status
+                    <FiCloud size={13} /> {t('settings.cloudinaryStatus')}
                   </span>
                   <div className="kv-settings-tile-row">
                     <Badge variant={cloudinaryBadge.variant}>{cloudinaryBadge.label}</Badge>
@@ -391,40 +393,42 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                 {/* Section 2: Backend Gemini Status */}
                 <div className="kv-settings-section">
                   <h3 className="kv-settings-section-title">
-                    <FiCpu size={15} color="var(--kv-primary)" /> Backend Gemini Status
+                    <FiCpu size={15} color="var(--kv-primary)" /> {t('settings.aiEngineTitle')}
                   </h3>
 
                   <div className="kv-settings-status-grid">
                     <div className="kv-settings-status-tile">
-                      <span className="kv-settings-tile-label">Server Default Key</span>
+                      <span className="kv-settings-tile-label">{t('settings.activeKeySource')}</span>
                       <div className="kv-settings-tile-row">
                         <Badge variant={gemini?.backendKeyConfigured ? 'info' : 'warning'}>
-                          {gemini?.backendKeyConfigured ? 'Configured' : 'Not Configured'}
+                          {gemini?.backendKeyConfigured
+                            ? t('settings.configured')
+                            : t('settings.notConfigured')}
                         </Badge>
                         <span className="kv-settings-tile-meta">
-                          Default Model: {gemini?.backendDefaultModel}
+                          {gemini?.backendDefaultModel}
                         </span>
                       </div>
                     </div>
 
                     <div className="kv-settings-status-tile">
-                      <span className="kv-settings-tile-label">Live Connection Verification</span>
+                      <span className="kv-settings-tile-label">{t('settings.healthCheck')}</span>
                       <div className="kv-settings-tile-row">
                         {testResult?.connected ? (
                           <Badge variant="success" icon={FiCheckCircle}>
-                            Tested &amp; Connected ({testResult.latencyMs} ms)
+                            {t('settings.connected')} ({testResult.latencyMs} ms)
                           </Badge>
                         ) : testError ? (
                           <Badge variant="danger" icon={FiAlertTriangle}>
-                            Connection Test Failed
+                            {t('settings.offline')}
                           </Badge>
                         ) : (
-                          <Badge variant="neutral">Not Tested Yet</Badge>
+                          <Badge variant="neutral">{t('settings.checking')}</Badge>
                         )}
                         <span className="kv-settings-tile-meta">
                           {userSettings?.hasCustomKey
-                            ? 'Personal Custom Key Active'
-                            : 'Using Backend Default Key'}
+                            ? t('settings.personalKeyActive')
+                            : t('settings.defaultKeyActive')}
                         </span>
                       </div>
                     </div>
@@ -434,13 +438,13 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                 {/* Section 3: LLM Provider & Model */}
                 <div className="kv-settings-section">
                   <h3 className="kv-settings-section-title">
-                    <FiShield size={15} color="var(--kv-primary)" /> LLM Provider &amp; Model
+                    <FiShield size={15} color="var(--kv-primary)" /> {t('settings.providerLabel')} &amp; {t('settings.modelLabel')}
                   </h3>
 
                   <div className="kv-grid-2">
                     <div className="kv-form-field">
                       <label htmlFor="llm-provider-select" className="kv-form-label">
-                        Supported Provider
+                        {t('settings.providerLabel')}
                       </label>
                       <select
                         id="llm-provider-select"
@@ -459,7 +463,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
                     <div className="kv-form-field">
                       <label htmlFor="llm-model-select" className="kv-form-label">
-                        Active Gemini Model
+                        {t('settings.modelLabel')}
                       </label>
                       <select
                         id="llm-model-select"
@@ -478,8 +482,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                   </div>
 
                   <p style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                    Effective model: <strong>{userSettings?.effectiveModel}</strong> • Only verified
-                    Google Gemini models are enabled.
+                    <strong>{userSettings?.effectiveModel}</strong>
                   </p>
                 </div>
 
@@ -495,14 +498,14 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     }}
                   >
                     <h3 className="kv-settings-section-title">
-                      <FiKey size={15} color="var(--kv-primary)" /> Personal Custom Gemini API Key
+                      <FiKey size={15} color="var(--kv-primary)" /> {t('settings.customKeyLabel')}
                     </h3>
                     {userSettings?.hasCustomKey ? (
                       <Badge variant="success" icon={FiCheckCircle}>
-                        Personal Custom Key Active ({userSettings.maskedCustomKey})
+                        {t('settings.personalKeyActive')} ({userSettings.maskedCustomKey})
                       </Badge>
                     ) : (
-                      <Badge variant="neutral">Using Backend Default Key</Badge>
+                      <Badge variant="neutral">{t('settings.defaultKeyActive')}</Badge>
                     )}
                   </div>
 
@@ -515,9 +518,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
                   <div className="kv-form-field">
                     <label htmlFor="custom-gemini-key-input" className="kv-form-label">
-                      {userSettings?.hasCustomKey
-                        ? 'Replace Personal Gemini API Key (optional)'
-                        : 'Enter Personal Gemini API Key (optional)'}
+                      {t('settings.customKeyLabel')}
                     </label>
                     <div className="kv-password-wrap">
                       <input
@@ -527,8 +528,8 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         className="kv-input kv-input-with-toggle"
                         placeholder={
                           userSettings?.hasCustomKey
-                            ? `Saved key ends in ...${userSettings.customKeyLast4} — enter a new key to replace`
-                            : 'Paste your Gemini API key (leave blank to use backend default)'
+                            ? t('settings.savedKeyMasked', { masked: userSettings.maskedCustomKey })
+                            : t('settings.customKeyPlaceholder')
                         }
                         value={customKeyInput}
                         onChange={(e) => {
@@ -542,16 +543,14 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         type="button"
                         className="kv-password-toggle"
                         onClick={() => setShowCustomKey((prev) => !prev)}
-                        aria-label={showCustomKey ? 'Hide API key' : 'Show API key'}
+                        aria-label={showCustomKey ? t('auth.hidePassword') : t('auth.showPassword')}
                         disabled={busy}
                       >
                         {showCustomKey ? <FiEyeOff size={16} /> : <FiEye size={16} />}
                       </button>
                     </div>
                     <span style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                      Protected at rest via {gemini?.encryptionMethod || 'AES-256-GCM'} and scoped
-                      exclusively to your account. Never stored in browser storage or returned in
-                      API responses.
+                      {t('settings.securityNote')}
                     </span>
                   </div>
 
@@ -559,11 +558,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     <div className="kv-alert kv-alert-info" role="status">
                       <FiCheckCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
                       <span>
-                        <strong>{testResult.testedSourceLabel}:</strong> Connected to{' '}
-                        <code>{testResult.modelTested}</code> in {testResult.latencyMs} ms.
-                        {testResult.testedSource === 'ENTERED_KEY'
-                          ? ' Click Save Settings to store and activate this key.'
-                          : ''}
+                        <strong>{testResult.testedSourceLabel}:</strong> <code>{testResult.modelTested}</code> ({testResult.latencyMs} ms).
                       </span>
                     </div>
                   )}
@@ -600,7 +595,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         disabled={busy}
                         onClick={handleTestKey}
                       >
-                        Test Active Key
+                        {t('settings.testKeyBtn')}
                       </Button>
 
                       {userSettings?.hasCustomKey && (
@@ -612,7 +607,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                           disabled={busy}
                           onClick={() => setConfirmRemoveOpen(true)}
                         >
-                          Remove Custom Key
+                          {t('settings.removeKeyBtn')}
                         </Button>
                       )}
                     </div>
@@ -625,7 +620,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         disabled={busy}
                         onClick={onClose}
                       >
-                        Close
+                        {t('common.close')}
                       </Button>
                       <Button
                         type="submit"
@@ -635,7 +630,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         loading={saving}
                         disabled={busy}
                       >
-                        Save Settings
+                        {t('settings.saveSettingsBtn')}
                       </Button>
                     </div>
                   </div>
@@ -648,9 +643,10 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
       <ConfirmModal
         isOpen={confirmRemoveOpen}
-        title="Remove Personal Gemini Key?"
-        message="This will permanently delete your encrypted personal Gemini API key and revert your account back to the backend default Gemini key. Other users are unaffected."
-        confirmLabel={removingKey ? 'Removing...' : 'Remove Custom Key'}
+        title={t('settings.removeKeyBtn')}
+        message={t('settings.removeSuccess')}
+        confirmLabel={t('settings.removeKeyBtn')}
+        cancelLabel={t('common.cancel')}
         confirmLoading={removingKey}
         onConfirm={handleConfirmRemoveKey}
         onCancel={() => !removingKey && setConfirmRemoveOpen(false)}

@@ -19,6 +19,7 @@ import {
   FiLayers,
   FiList,
   FiLoader,
+  FiMessageSquare,
   FiPieChart,
   FiRefreshCw,
   FiSearch,
@@ -39,6 +40,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import ContextAiChat from '../components/ai/ContextAiChat';
 import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
 import Card from '../components/common/Card';
@@ -46,6 +48,7 @@ import ConfirmModal from '../components/common/ConfirmModal';
 import EmptyState from '../components/common/EmptyState';
 import StatCard from '../components/common/StatCard';
 import Tabs from '../components/common/Tabs';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import {
   deleteHistoryRecord,
@@ -54,23 +57,25 @@ import {
 } from '../services/historyService';
 import { SUPPORTED_CROPS } from '../utils/constants';
 
-const DISEASE_TABS = [
-  { id: 'info', label: 'Disease Information', icon: FiFileText },
-  { id: 'area', label: 'Area Analysis', icon: FiLayers },
-  { id: 'severity', label: 'Severity', icon: FiAlertTriangle },
-  { id: 'management', label: 'Management', icon: FiShield },
+const DISEASE_TAB_DEFS = [
+  { id: 'info', labelKey: 'disease.tabInfo', icon: FiFileText },
+  { id: 'area', labelKey: 'disease.tabArea', icon: FiLayers },
+  { id: 'severity', labelKey: 'disease.tabSeverity', icon: FiAlertTriangle },
+  { id: 'management', labelKey: 'disease.tabManagement', icon: FiShield },
+  { id: 'chat', labelKey: 'disease.tabChat', icon: FiMessageSquare },
 ];
 
-const PLANT_TABS = [
-  { id: 'info', label: 'Plant Information', icon: FiInfo },
-  { id: 'details', label: 'Key Details', icon: FiList },
-  { id: 'uses', label: 'Uses & Importance', icon: FiBookOpen },
+const PLANT_TAB_DEFS = [
+  { id: 'info', labelKey: 'plant.tabInfo', icon: FiInfo },
+  { id: 'details', labelKey: 'plant.tabDetails', icon: FiList },
+  { id: 'uses', labelKey: 'plant.tabUses', icon: FiBookOpen },
+  { id: 'chat', labelKey: 'plant.tabChat', icon: FiMessageSquare },
 ];
 
 const TYPE_META = {
-  disease_detection: { label: 'Disease Detection', variant: 'info', icon: FiActivity },
-  plant_identification: { label: 'Plant ID', variant: 'success', icon: FiSearch },
-  multi_image_analysis: { label: 'Multi Batch', variant: 'neutral', icon: FiLayers },
+  disease_detection: { labelKey: 'history.diseaseTab', variant: 'info', icon: FiActivity },
+  plant_identification: { labelKey: 'history.plantTab', variant: 'success', icon: FiSearch },
+  multi_image_analysis: { labelKey: 'history.multiTab', variant: 'neutral', icon: FiLayers },
 };
 
 const getStatusBadgeVariant = (status) => {
@@ -91,11 +96,11 @@ const getStatusBadgeVariant = (status) => {
   return 'neutral';
 };
 
-const formatDateTime = (value) => {
-  if (!value) return 'Unavailable';
+const formatDateTime = (value, locale = 'en-IN', fallback = 'Unavailable') => {
+  if (!value) return fallback;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return String(value);
-  return d.toLocaleString('en-IN', {
+  return d.toLocaleString(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
@@ -134,21 +139,15 @@ const SafeThumbnail = ({ src, alt, size = 46 }) => {
   );
 };
 
-const OriginalImageViewer = ({ src, alt, storageStatus, metadata }) => {
+const OriginalImageViewer = ({ src, alt, storageStatus, metadata, t }) => {
   const [failed, setFailed] = useState(false);
 
   if (!src || failed) {
     return (
       <EmptyState
         icon={FiImage}
-        title={failed ? 'Image Failed to Load' : 'Original Image Not Stored'}
-        description={
-          failed
-            ? 'The stored Cloudinary image URL could not be loaded (it may have been removed).'
-            : storageStatus === 'NOT_CONFIGURED'
-              ? 'Cloudinary storage was not configured when this analysis was saved.'
-              : 'No uploaded image URL was stored with this record.'
-        }
+        title={t('history.noImageStored')}
+        description={t('history.noImageStored')}
       />
     );
   }
@@ -164,7 +163,7 @@ const OriginalImageViewer = ({ src, alt, storageStatus, metadata }) => {
         onError={() => setFailed(true)}
       />
       <div className="kv-preview-meta">
-        <span>Stored Original Image (Cloudinary)</span>
+        <span>{t('common.cloudinaryImage')} ({storageStatus || 'STORED'})</span>
         <span>
           {metadata?.mimeType || 'image'}
           {sizeLabel ? ` • ${sizeLabel}` : ''}
@@ -197,24 +196,25 @@ const renderBulletList = (items, emptyText) => {
   );
 };
 
-const getBatchItemBadge = (item) => {
+const getBatchItemBadge = (item, tStatus) => {
   if (item.processingStatus === 'REJECTED') {
-    return { variant: 'danger', label: 'Rejected', icon: FiXCircle };
+    return { variant: 'danger', label: tStatus('REJECTED'), icon: FiXCircle };
   }
   if (item.processingStatus === 'NOT_PROCESSED' || item.processingStatus === 'FAILED') {
-    return { variant: 'warning', label: 'Not Processed', icon: FiSlash };
+    return { variant: 'warning', label: tStatus('NOT_PROCESSED'), icon: FiSlash };
   }
   if (item.diseaseStatus === 'HEALTHY') {
-    return { variant: 'success', label: 'Healthy', icon: FiCheckCircle };
+    return { variant: 'success', label: tStatus('HEALTHY'), icon: FiCheckCircle };
   }
   if (item.diseaseStatus === 'DISEASED') {
-    return { variant: 'danger', label: 'Diseased', icon: FiAlertTriangle };
+    return { variant: 'danger', label: tStatus('DISEASED'), icon: FiAlertTriangle };
   }
-  return { variant: 'warning', label: 'Uncertain', icon: FiHelpCircle };
+  return { variant: 'warning', label: tStatus('UNCERTAIN'), icon: FiHelpCircle };
 };
 
 const HistoryPage = () => {
   const { showToast } = useToast();
+  const { t, tCrop, tStatus, isKannada, locale } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkType = searchParams.get('type') || '';
   const deepLinkId = searchParams.get('id') || '';
@@ -389,8 +389,8 @@ const HistoryPage = () => {
     const healthyPercent = hasAreaEstimate ? Math.max(0, 100 - affectedPercent) : 0;
     const areaChartData = hasAreaEstimate
       ? [
-          { name: 'Estimated Healthy Area', value: healthyPercent, color: '#16a34a' },
-          { name: 'Estimated Affected Area', value: affectedPercent, color: '#dc2626' },
+          { name: tStatus('HEALTHY'), value: healthyPercent, color: '#16a34a' },
+          { name: t('disease.estimatedAffectedArea'), value: affectedPercent, color: '#dc2626' },
         ]
       : [];
 
@@ -398,8 +398,8 @@ const HistoryPage = () => {
     const batchHealthData =
       batchSummary && batchSummary.healthy + batchSummary.diseased > 0
         ? [
-            { name: 'Healthy', value: batchSummary.healthy, color: '#16a34a' },
-            { name: 'Diseased', value: batchSummary.diseased, color: '#dc2626' },
+            { name: tStatus('HEALTHY'), value: batchSummary.healthy, color: '#16a34a' },
+            { name: tStatus('DISEASED'), value: batchSummary.diseased, color: '#dc2626' },
           ]
         : [];
     const batchCropData = batchSummary
@@ -408,6 +408,9 @@ const HistoryPage = () => {
           count,
         }))
       : [];
+
+    const diseaseTabs = DISEASE_TAB_DEFS.map((tab) => ({ ...tab, label: t(tab.labelKey) }));
+    const plantTabs = PLANT_TAB_DEFS.map((tab) => ({ ...tab, label: t(tab.labelKey) }));
 
     return (
       <div className="kv-page-stack">
@@ -425,16 +428,18 @@ const HistoryPage = () => {
                 }
               }}
             >
-              Back to History
+              {t('history.closeDetail')}
             </Button>
 
             {selectedRecord && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <Badge variant={TYPE_META[selectedRecord.analysisType]?.variant || 'neutral'}>
-                  {TYPE_META[selectedRecord.analysisType]?.label || selectedRecord.analysisType}
+                  {TYPE_META[selectedRecord.analysisType]?.labelKey
+                    ? t(TYPE_META[selectedRecord.analysisType].labelKey)
+                    : selectedRecord.analysisType}
                 </Badge>
                 <Badge variant="neutral" icon={FiClock}>
-                  {formatDateTime(selectedRecord.createdAt)}
+                  {formatDateTime(selectedRecord.createdAt, locale, t('common.unavailable'))}
                 </Badge>
                 <Button
                   variant="danger"
@@ -447,23 +452,30 @@ const HistoryPage = () => {
                       title:
                         selectedRecord.diseaseName ||
                         selectedRecord.commonName ||
-                        selectedRecord.crop ||
-                        `Batch (${selectedRecord.items?.length || 0} images)`,
+                        tCrop(selectedRecord.crop) ||
+                        selectedRecord.id,
                     })
                   }
                 >
-                  Delete Permanently
+                  {t('uploader.remove')}
                 </Button>
               </div>
             )}
           </div>
         </Card>
 
+        {isKannada && !loadingDetail && selectedRecord && (
+          <div className="kv-alert kv-alert-info">
+            <FiInfo size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>{t('history.legacyEnglishNote')}</span>
+          </div>
+        )}
+
         {loadingDetail && (
           <Card>
             <div className="kv-weather-loading">
               <FiLoader size={22} className="kv-spin" color="var(--kv-primary)" />
-              <span>Loading saved analysis record from MongoDB...</span>
+              <span>{t('history.detailLoading')}</span>
             </div>
           </Card>
         )}
@@ -477,67 +489,76 @@ const HistoryPage = () => {
 
         {!loadingDetail && selectedRecord?.analysisType === 'disease_detection' && diseaseAnalysis && (
           <div className="kv-split-layout">
-            <Card title="Original Uploaded Image" icon={FiImage}>
+            <Card title={t('common.cloudinaryImage')} icon={FiImage}>
               <OriginalImageViewer
                 src={selectedRecord.imageUrl}
                 alt={`${selectedRecord.crop} analysis`}
                 storageStatus={selectedRecord.imageStorageStatus}
                 metadata={selectedRecord.imageMetadata}
+                t={t}
               />
             </Card>
 
             <Card
-              title={`${selectedRecord.crop} — Disease Detection Details`}
-              subtitle={`Saved analysis ID: ${selectedRecord.id}`}
+              title={`${tCrop(selectedRecord.crop)} — ${t('history.diseaseDetailTitle')}`}
+              subtitle={`${t('common.savedRecordId')}: ${selectedRecord.id}`}
               icon={FiActivity}
               action={
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <Badge variant={getStatusBadgeVariant(selectedRecord.status)}>
-                    {selectedRecord.status}
+                    {tStatus(selectedRecord.status)}
                   </Badge>
-                  <Badge variant="info">Confidence: {selectedRecord.confidence}%</Badge>
+                  <Badge variant="info">
+                    {t('common.confidence')}: {selectedRecord.confidence}%
+                  </Badge>
                 </div>
               }
             >
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <Tabs tabs={DISEASE_TABS} activeTab={diseaseTab} onChange={setDiseaseTab} />
+                <Tabs tabs={diseaseTabs} activeTab={diseaseTab} onChange={setDiseaseTab} />
 
                 {diseaseTab === 'info' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="kv-grid-3">
                       <div className="kv-weather-metric-tile">
-                        <span className="kv-weather-metric-label">Crop</span>
-                        <strong>{diseaseAnalysis.crop}</strong>
+                        <span className="kv-weather-metric-label">{t('common.crop')}</span>
+                        <strong>{tCrop(diseaseAnalysis.crop)}</strong>
                       </div>
                       <div className="kv-weather-metric-tile">
-                        <span className="kv-weather-metric-label">Disease / Result</span>
+                        <span className="kv-weather-metric-label">{t('common.diseaseName')}</span>
                         <strong>
                           {diseaseAnalysis.diseaseName ||
-                            (diseaseAnalysis.status === 'HEALTHY' ? 'Healthy' : 'Inconclusive')}
+                            (diseaseAnalysis.status === 'HEALTHY'
+                              ? tStatus('HEALTHY')
+                              : tStatus('UNCERTAIN'))}
                         </strong>
                       </div>
                       <div className="kv-weather-metric-tile">
-                        <span className="kv-weather-metric-label">Severity</span>
-                        <strong>{diseaseAnalysis.severity}</strong>
+                        <span className="kv-weather-metric-label">{t('common.severity')}</span>
+                        <strong>{tStatus(diseaseAnalysis.severity)}</strong>
                       </div>
                     </div>
                     <div>
-                      <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Summary</h4>
+                      <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
+                        {t('multi.summaryLabel')}
+                      </h4>
                       <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                         {diseaseAnalysis.summary}
                       </p>
                     </div>
                     <div>
-                      <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Explanation</h4>
+                      <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
+                        {t('disease.explanation')}
+                      </h4>
                       <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                         {diseaseAnalysis.diseaseExplanation}
                       </p>
                     </div>
                     <div>
                       <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                        Observed Symptoms
+                        {t('disease.symptomsObserved')}
                       </h4>
-                      {renderBulletList(diseaseAnalysis.symptoms, 'No disease symptoms recorded.')}
+                      {renderBulletList(diseaseAnalysis.symptoms, t('disease.noSymptoms'))}
                     </div>
                   </div>
                 )}
@@ -569,11 +590,13 @@ const HistoryPage = () => {
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                           <div className="kv-weather-metric-tile">
-                            <span className="kv-weather-metric-label">Estimated Healthy Area</span>
+                            <span className="kv-weather-metric-label">{tStatus('HEALTHY')}</span>
                             <strong>{healthyPercent}%</strong>
                           </div>
                           <div className="kv-weather-metric-tile">
-                            <span className="kv-weather-metric-label">Estimated Affected Area</span>
+                            <span className="kv-weather-metric-label">
+                              {t('disease.estimatedAffectedArea')}
+                            </span>
                             <strong>{affectedPercent}%</strong>
                           </div>
                         </div>
@@ -581,8 +604,8 @@ const HistoryPage = () => {
                     ) : (
                       <EmptyState
                         icon={FiLayers}
-                        title="Affected Area Estimate Unavailable"
-                        description="No percentage area estimate was recorded for this analysis."
+                        title={t('disease.estimatedAffectedArea')}
+                        description={t('disease.uncertainAreaNote')}
                       />
                     )}
                   </div>
@@ -591,16 +614,16 @@ const HistoryPage = () => {
                 {diseaseTab === 'severity' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div className="kv-weather-metric-tile">
-                      <span className="kv-weather-metric-label">Severity Level</span>
-                      <strong>{diseaseAnalysis.severity}</strong>
+                      <span className="kv-weather-metric-label">{t('disease.severityLabel')}</span>
+                      <strong>{tStatus(diseaseAnalysis.severity)}</strong>
                     </div>
                     <div>
                       <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                        Visual Evidence
+                        {t('disease.visualEvidence')}
                       </h4>
                       {renderBulletList(
                         diseaseAnalysis.visualEvidence,
-                        'No additional visual evidence recorded.'
+                        t('disease.noVisualEvidence')
                       )}
                     </div>
                   </div>
@@ -610,34 +633,43 @@ const HistoryPage = () => {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div>
                       <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                        Management Recommendations
+                        {t('disease.managementRecommendations')}
                       </h4>
                       {renderBulletList(
                         diseaseAnalysis.managementRecommendations,
-                        'No management recommendations recorded.'
+                        t('common.noItemsRecorded')
                       )}
                     </div>
                     {diseaseAnalysis.treatmentGuidance?.length > 0 && (
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                          Treatment Guidance
+                          {t('disease.treatmentGuidance')}
                         </h4>
                         {renderBulletList(
                           diseaseAnalysis.treatmentGuidance,
-                          'No specific treatment guidance recorded.'
+                          t('disease.noTreatment')
                         )}
                       </div>
                     )}
                     <div>
                       <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                        Preventive Measures
+                        {t('disease.preventiveMeasures')}
                       </h4>
                       {renderBulletList(
                         diseaseAnalysis.preventiveMeasures,
-                        'No preventive measures recorded.'
+                        t('disease.noPrevention')
                       )}
                     </div>
                   </div>
+                )}
+
+                {diseaseTab === 'chat' && (
+                  <ContextAiChat
+                    contextType="disease_detection"
+                    recordId={selectedRecord.id}
+                    analysisContext={diseaseAnalysis}
+                    sessionKey={`history-disease:${selectedRecord.id}`}
+                  />
                 )}
               </div>
             </Card>
@@ -648,52 +680,61 @@ const HistoryPage = () => {
           selectedRecord?.analysisType === 'plant_identification' &&
           plantIdentification && (
             <div className="kv-split-layout">
-              <Card title="Original Uploaded Image" icon={FiImage}>
+              <Card title={t('common.cloudinaryImage')} icon={FiImage}>
                 <OriginalImageViewer
                   src={selectedRecord.imageUrl}
                   alt={selectedRecord.commonName || 'Plant identification'}
                   storageStatus={selectedRecord.imageStorageStatus}
                   metadata={selectedRecord.imageMetadata}
+                  t={t}
                 />
               </Card>
 
               <Card
-                title={`${plantIdentification.commonName || selectedRecord.crop || 'Plant Identification'}`}
-                subtitle={plantIdentification.scientificName || `Record ID: ${selectedRecord.id}`}
+                title={`${plantIdentification.commonName || tCrop(selectedRecord.crop) || t('history.plantDetailTitle')}`}
+                subtitle={plantIdentification.scientificName || `${t('common.savedRecordId')}: ${selectedRecord.id}`}
                 icon={FiSearch}
                 action={
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <Badge variant={getStatusBadgeVariant(selectedRecord.status)}>
-                      {selectedRecord.status}
+                      {tStatus(selectedRecord.status)}
                     </Badge>
-                    <Badge variant="info">Confidence: {selectedRecord.confidence}%</Badge>
+                    <Badge variant="info">
+                      {t('common.confidence')}: {selectedRecord.confidence}%
+                    </Badge>
                   </div>
                 }
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                  <Tabs tabs={PLANT_TABS} activeTab={plantTab} onChange={setPlantTab} />
+                  <Tabs tabs={plantTabs} activeTab={plantTab} onChange={setPlantTab} />
 
                   {plantTab === 'info' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div className="kv-grid-3">
                         <div className="kv-weather-metric-tile">
-                          <span className="kv-weather-metric-label">Crop</span>
-                          <strong>{plantIdentification.crop || 'Uncertain'}</strong>
+                          <span className="kv-weather-metric-label">{t('common.crop')}</span>
+                          <strong>
+                            {plantIdentification.crop
+                              ? tCrop(plantIdentification.crop)
+                              : tStatus('UNCERTAIN')}
+                          </strong>
                         </div>
                         <div className="kv-weather-metric-tile">
-                          <span className="kv-weather-metric-label">Common Name</span>
-                          <strong>{plantIdentification.commonName || 'Not Specified'}</strong>
+                          <span className="kv-weather-metric-label">{t('common.commonName')}</span>
+                          <strong>{plantIdentification.commonName || t('common.unavailable')}</strong>
                         </div>
                         <div className="kv-weather-metric-tile">
-                          <span className="kv-weather-metric-label">Scientific Name</span>
+                          <span className="kv-weather-metric-label">
+                            {t('common.scientificName')}
+                          </span>
                           <strong style={{ fontStyle: 'italic' }}>
-                            {plantIdentification.scientificName || 'Not Specified'}
+                            {plantIdentification.scientificName || t('common.unavailable')}
                           </strong>
                         </div>
                       </div>
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                          Description
+                          {t('plant.botanicalDescription')}
                         </h4>
                         <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                           {plantIdentification.plantDescription}
@@ -706,20 +747,20 @@ const HistoryPage = () => {
                     <div className="kv-grid-2">
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                          Visual Characteristics
+                          {t('plant.visualCharacteristics')}
                         </h4>
                         {renderBulletList(
                           plantIdentification.visualCharacteristics,
-                          'No visual characteristics recorded.'
+                          t('plant.noCharacteristics')
                         )}
                       </div>
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                          Key Traits
+                          {t('plant.keyTraits')}
                         </h4>
                         {renderBulletList(
                           plantIdentification.keyTraits,
-                          'No key botanical traits recorded.'
+                          t('plant.noKeyTraits')
                         )}
                       </div>
                     </div>
@@ -729,7 +770,7 @@ const HistoryPage = () => {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                       <div>
                         <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                          Agricultural Importance
+                          {t('plant.agriculturalImportance')}
                         </h4>
                         <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                           {plantIdentification.agriculturalImportance}
@@ -738,21 +779,33 @@ const HistoryPage = () => {
                       <div className="kv-grid-2">
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                            Common Uses
+                            {t('plant.commonUses')}
                           </h4>
-                          {renderBulletList(plantIdentification.commonUses, 'No uses listed.')}
+                          {renderBulletList(
+                            plantIdentification.commonUses,
+                            t('plant.noCommonUses')
+                          )}
                         </div>
                         <div>
                           <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                            Crop Guidance
+                            {t('plant.usefulCropInfo')}
                           </h4>
                           {renderBulletList(
                             plantIdentification.usefulCropInfo,
-                            'No additional guidance listed.'
+                            t('plant.noUsefulInfo')
                           )}
                         </div>
                       </div>
                     </div>
+                  )}
+
+                  {plantTab === 'chat' && (
+                    <ContextAiChat
+                      contextType="plant_identification"
+                      recordId={selectedRecord.id}
+                      analysisContext={plantIdentification}
+                      sessionKey={`history-plant:${selectedRecord.id}`}
+                    />
                   )}
                 </div>
               </Card>
@@ -763,25 +816,25 @@ const HistoryPage = () => {
           <div className="kv-page-stack">
             <section className="kv-grid-4">
               <StatCard
-                label="Total Uploaded"
+                label={t('multi.totalUploaded')}
                 value={batchSummary?.totalUploaded || batchItems.length}
                 icon={FiLayers}
                 tone="blue"
               />
               <StatCard
-                label="Analyzed"
+                label={t('multi.successfullyAnalyzed')}
                 value={batchSummary?.successfullyAnalyzed || 0}
                 icon={FiCheckCircle}
                 tone="green"
               />
               <StatCard
-                label="Diseased"
+                label={tStatus('DISEASED')}
                 value={batchSummary?.diseased || 0}
                 icon={FiAlertTriangle}
                 tone="red"
               />
               <StatCard
-                label="Rejected / Skipped"
+                label={t('multi.rejected')}
                 value={(batchSummary?.rejected || 0) + (batchSummary?.notProcessed || 0)}
                 icon={FiXCircle}
                 tone="amber"
@@ -790,7 +843,7 @@ const HistoryPage = () => {
 
             {(batchHealthData.length > 0 || batchCropData.length > 0) && (
               <div className="kv-grid-2">
-                <Card title="Healthy vs Diseased" icon={FiPieChart}>
+                <Card title={t('multi.healthyDiseasedSplit')} icon={FiPieChart}>
                   {batchHealthData.length > 0 ? (
                     <div style={{ height: 200 }}>
                       <ResponsiveContainer width="100%" height="100%">
@@ -814,17 +867,17 @@ const HistoryPage = () => {
                       </ResponsiveContainer>
                     </div>
                   ) : (
-                    <EmptyState icon={FiPieChart} title="No Health Split" description="No analyzed healthy/diseased counts." />
+                    <EmptyState icon={FiPieChart} title={t('multi.emptyTitle')} description={t('multi.noChartData')} />
                   )}
                 </Card>
 
-                <Card title="Crop Distribution" icon={FiBarChart2}>
+                <Card title={t('multi.cropDistribution')} icon={FiBarChart2}>
                   {batchCropData.length > 0 ? (
                     <div style={{ height: 200 }}>
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={batchCropData}>
+                        <BarChart data={batchCropData.map((c) => ({ ...c, cropLabel: tCrop(c.crop) }))}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#e1e8e3" />
-                          <XAxis dataKey="crop" tick={{ fontSize: 12 }} />
+                          <XAxis dataKey="cropLabel" tick={{ fontSize: 12 }} />
                           <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                           <Tooltip />
                           <Bar dataKey="count" fill="#15803d" radius={[6, 6, 0, 0]} />
@@ -832,7 +885,7 @@ const HistoryPage = () => {
                       </ResponsiveContainer>
                     </div>
                   ) : (
-                    <EmptyState icon={FiBarChart2} title="No Crops Analyzed" description="No crop distribution counts in this batch." />
+                    <EmptyState icon={FiBarChart2} title={t('multi.noChartData')} description={t('multi.noChartData')} />
                   )}
                 </Card>
               </div>
@@ -840,13 +893,13 @@ const HistoryPage = () => {
 
             <div className="kv-split-layout">
               <Card
-                title="Batch Images"
-                subtitle={`Batch ID: ${selectedRecord.batchId}`}
+                title={t('history.batchItemsLabel', { count: batchItems.length })}
+                subtitle={`${t('common.savedRecordId')}: ${selectedRecord.batchId}`}
                 icon={FiLayers}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {batchItems.map((item) => {
-                    const bMeta = getBatchItemBadge(item);
+                    const bMeta = getBatchItemBadge(item, tStatus);
                     const isSelected = selectedBatchItemIndex === item.index;
                     return (
                       <button
@@ -893,8 +946,8 @@ const HistoryPage = () => {
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--kv-text-secondary)', marginTop: 3 }}>
                             {item.processingStatus === 'ANALYZED'
-                              ? `${item.crop} — ${item.diseaseName || item.diseaseStatus}`
-                              : item.rejectionReason || item.validationStatus}
+                              ? `${tCrop(item.crop)} — ${item.diseaseName || tStatus(item.diseaseStatus)}`
+                              : item.rejectionReason || tStatus(item.validationStatus)}
                           </div>
                         </div>
                       </button>
@@ -904,14 +957,14 @@ const HistoryPage = () => {
               </Card>
 
               <Card
-                title={selectedBatchItem ? selectedBatchItem.fileName : 'Selected Image Details'}
+                title={selectedBatchItem ? selectedBatchItem.fileName : t('multi.itemInspectionTitle', { num: '-' })}
                 icon={FiInfo}
               >
                 {!selectedBatchItem ? (
                   <EmptyState
                     icon={FiInfo}
-                    title="Select a Batch Image"
-                    description="Choose any image on the left to view its stored Cloudinary photo and saved result."
+                    title={t('multi.emptyTitle')}
+                    description={t('multi.resultsSub')}
                   />
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -923,6 +976,7 @@ const HistoryPage = () => {
                         mimeType: selectedBatchItem.mimeType,
                         sizeBytes: selectedBatchItem.sizeBytes,
                       }}
+                      t={t}
                     />
 
                     {selectedBatchItem.processingStatus !== 'ANALYZED' ? (
@@ -936,26 +990,26 @@ const HistoryPage = () => {
                         <FiAlertCircle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
                         <span>
                           {selectedBatchItem.rejectionReason ||
-                            `Status: ${selectedBatchItem.validationStatus}`}
+                            `${t('common.status')}: ${tStatus(selectedBatchItem.validationStatus)}`}
                         </span>
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <Badge variant={getStatusBadgeVariant(selectedBatchItem.diseaseStatus)}>
-                            {selectedBatchItem.diseaseStatus}
+                            {tStatus(selectedBatchItem.diseaseStatus)}
                           </Badge>
                           {selectedBatchItem.crop && (
-                            <Badge variant="success">{selectedBatchItem.crop}</Badge>
+                            <Badge variant="success">{tCrop(selectedBatchItem.crop)}</Badge>
                           )}
                           {typeof selectedBatchItem.confidence === 'number' && (
                             <Badge variant="info">
-                              Confidence: {selectedBatchItem.confidence}%
+                              {t('common.confidence')}: {selectedBatchItem.confidence}%
                             </Badge>
                           )}
                           {selectedBatchItem.severity && (
                             <Badge variant="neutral">
-                              Severity: {selectedBatchItem.severity}
+                              {t('common.severity')}: {tStatus(selectedBatchItem.severity)}
                             </Badge>
                           )}
                         </div>
@@ -966,17 +1020,17 @@ const HistoryPage = () => {
                         )}
                         <div>
                           <h4 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
-                            Symptoms
+                            {t('multi.symptomsLabel')}
                           </h4>
-                          {renderBulletList(selectedBatchItem.symptoms, 'No symptoms listed.')}
+                          {renderBulletList(selectedBatchItem.symptoms, t('disease.noSymptoms'))}
                         </div>
                         <div>
                           <h4 style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
-                            Management Recommendations
+                            {t('multi.managementLabel')}
                           </h4>
                           {renderBulletList(
                             selectedBatchItem.managementRecommendations,
-                            'No management recommendations listed.'
+                            t('common.noItemsRecorded')
                           )}
                         </div>
                       </div>
@@ -990,9 +1044,10 @@ const HistoryPage = () => {
 
         <ConfirmModal
           isOpen={Boolean(deleteTarget)}
-          title="Permanently Delete Record?"
-          message={`This will permanently delete "${deleteTarget?.title}" from MongoDB and remove its stored image(s) from Cloudinary. This cannot be undone.`}
-          confirmLabel={deleting ? 'Deleting...' : 'Delete Permanently'}
+          title={t('uploader.remove')}
+          message={`${deleteTarget?.title || ''}`}
+          confirmLabel={deleting ? t('common.loading') : t('uploader.remove')}
+          cancelLabel={t('common.cancel')}
           confirmLoading={deleting}
           onConfirm={handleConfirmDelete}
           onCancel={() => !deleting && setDeleteTarget(null)}
@@ -1004,21 +1059,21 @@ const HistoryPage = () => {
   return (
     <div className="kv-page-stack">
       <section className="kv-grid-4" aria-label="History Summary">
-        <StatCard label="Total Analyses" value={stats.totalAnalyses} icon={FiClock} tone="green" />
+        <StatCard label={t('history.totalRecords')} value={stats.totalAnalyses} icon={FiClock} tone="green" />
         <StatCard
-          label="Diseased Detections"
+          label={t('home.diseasedDetections')}
           value={stats.diseasedDetections}
           icon={FiAlertTriangle}
           tone="red"
         />
         <StatCard
-          label="Healthy Detections"
+          label={t('home.healthyDetections')}
           value={stats.healthyDetections}
           icon={FiCheckCircle}
           tone="green"
         />
         <StatCard
-          label="Plant Identifications"
+          label={t('history.plantRecords')}
           value={stats.plantIdentifications}
           icon={FiSearch}
           tone="blue"
@@ -1026,14 +1081,14 @@ const HistoryPage = () => {
       </section>
 
       <Card
-        title="Filter Analysis Records"
-        subtitle="Search and filter persisted MongoDB analyses by type, crop, status, and date."
+        title={t('nav.history')}
+        subtitle={t('history.subtitle')}
         icon={FiSearch}
         action={
           <div style={{ display: 'flex', gap: 8 }}>
             {hasActiveFilters && (
               <Button variant="ghost" size="sm" onClick={handleResetFilters}>
-                Clear Filters
+                {t('uploader.clearAll')}
               </Button>
             )}
             <Button
@@ -1043,7 +1098,7 @@ const HistoryPage = () => {
               onClick={loadHistory}
               loading={loadingList}
             >
-              Refresh
+              {t('common.refresh')}
             </Button>
           </div>
         }
@@ -1054,10 +1109,10 @@ const HistoryPage = () => {
             <input
               type="text"
               className="kv-input kv-input-with-icon"
-              placeholder="Search crop, plant, or disease..."
+              placeholder={t('history.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              aria-label="Search history"
+              aria-label={t('nav.history')}
             />
           </div>
 
@@ -1068,12 +1123,12 @@ const HistoryPage = () => {
               setAnalysisType(e.target.value);
               setPage(1);
             }}
-            aria-label="Filter by analysis type"
+            aria-label={t('nav.history')}
           >
-            <option value="all">All Analysis Types</option>
-            <option value="disease_detection">Disease Detection</option>
-            <option value="plant_identification">Plant Identification</option>
-            <option value="multi_image_analysis">Multi Image Analysis</option>
+            <option value="all">{t('history.allTab')}</option>
+            <option value="disease_detection">{t('history.diseaseTab')}</option>
+            <option value="plant_identification">{t('history.plantTab')}</option>
+            <option value="multi_image_analysis">{t('history.multiTab')}</option>
           </select>
 
           <select
@@ -1083,12 +1138,12 @@ const HistoryPage = () => {
               setCropFilter(e.target.value);
               setPage(1);
             }}
-            aria-label="Filter by crop"
+            aria-label={t('common.crop')}
           >
-            <option value="all">All Supported Crops</option>
+            <option value="all">{t('history.allCrops')}</option>
             {SUPPORTED_CROPS.map((crop) => (
               <option key={crop} value={crop}>
-                {crop}
+                {tCrop(crop)}
               </option>
             ))}
           </select>
@@ -1100,13 +1155,13 @@ const HistoryPage = () => {
               setStatusFilter(e.target.value);
               setPage(1);
             }}
-            aria-label="Filter by result status"
+            aria-label={t('common.status')}
           >
-            <option value="all">All Results</option>
-            <option value="healthy">Healthy</option>
-            <option value="diseased">Diseased</option>
-            <option value="uncertain">Uncertain</option>
-            <option value="identified">Identified</option>
+            <option value="all">{t('history.allStatuses')}</option>
+            <option value="healthy">{tStatus('HEALTHY')}</option>
+            <option value="diseased">{tStatus('DISEASED')}</option>
+            <option value="uncertain">{tStatus('UNCERTAIN')}</option>
+            <option value="identified">{tStatus('IDENTIFIED')}</option>
           </select>
 
           <input
@@ -1117,16 +1172,16 @@ const HistoryPage = () => {
               setDateFilter(e.target.value);
               setPage(1);
             }}
-            aria-label="Filter by date"
+            aria-label={t('common.createdAt')}
           />
         </div>
       </Card>
 
       <Card
-        title="Analysis History"
-        subtitle="Real authenticated user records stored in MongoDB with Cloudinary images."
+        title={t('nav.history')}
+        subtitle={t('history.subtitle')}
         icon={FiClock}
-        action={<Badge variant="neutral">{pagination.totalItems} Total Record(s)</Badge>}
+        action={<Badge variant="neutral">{t('history.recordsShown', { count: pagination.totalItems })}</Badge>}
       >
         {listError && (
           <div
@@ -1139,7 +1194,7 @@ const HistoryPage = () => {
               <span>{listError}</span>
             </div>
             <Button variant="secondary" size="sm" icon={FiRefreshCw} onClick={loadHistory}>
-              Retry
+              {t('common.retry')}
             </Button>
           </div>
         )}
@@ -1147,21 +1202,17 @@ const HistoryPage = () => {
         {loadingList ? (
           <div className="kv-weather-loading" style={{ padding: '18px 4px' }}>
             <FiLoader size={22} className="kv-spin" color="var(--kv-primary)" />
-            <span>Loading your analysis history...</span>
+            <span>{t('history.loadingHistory')}</span>
           </div>
         ) : records.length === 0 ? (
           <EmptyState
             icon={FiClock}
-            title={hasActiveFilters ? 'No Matching History Records' : 'No Saved Analyses Yet'}
-            description={
-              hasActiveFilters
-                ? 'Try clearing or adjusting your search filters to view other saved analyses.'
-                : 'Your Disease Detection, Plant Identification, and Multi Image Analysis runs will appear here automatically once completed.'
-            }
+            title={t('history.emptyTitle')}
+            description={t('history.emptyDesc')}
             action={
               hasActiveFilters ? (
                 <Button variant="secondary" size="sm" onClick={handleResetFilters}>
-                  Clear Filters
+                  {t('uploader.clearAll')}
                 </Button>
               ) : null
             }
@@ -1172,19 +1223,19 @@ const HistoryPage = () => {
               <table className="kv-table">
                 <thead>
                   <tr>
-                    <th>Preview</th>
-                    <th>Type</th>
-                    <th>Crop / Plant</th>
-                    <th>Result Summary</th>
-                    <th>Status</th>
-                    <th>Date & Time</th>
-                    <th>Actions</th>
+                    <th>{t('common.cloudinaryImage')}</th>
+                    <th>{t('common.status')}</th>
+                    <th>{t('common.crop')}</th>
+                    <th>{t('multi.summaryLabel')}</th>
+                    <th>{t('common.status')}</th>
+                    <th>{t('common.createdAt')}</th>
+                    <th>{t('history.openInspection')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {records.map((item) => {
                     const tMeta = TYPE_META[item.analysisType] || {
-                      label: item.analysisType,
+                      labelKey: 'nav.history',
                       variant: 'neutral',
                     };
                     return (
@@ -1194,19 +1245,19 @@ const HistoryPage = () => {
                         </td>
                         <td>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                            <Badge variant={tMeta.variant}>{tMeta.label}</Badge>
+                            <Badge variant={tMeta.variant}>{t(tMeta.labelKey)}</Badge>
                             {item.analysisType === 'multi_image_analysis' && (
                               <span style={{ fontSize: 11, color: 'var(--kv-text-muted)' }}>
-                                {item.imageCount} images
+                                {item.imageCount}
                               </span>
                             )}
                           </div>
                         </td>
                         <td>
-                          <div style={{ fontWeight: 700 }}>{item.crop}</div>
+                          <div style={{ fontWeight: 700 }}>{tCrop(item.crop)}</div>
                           {typeof item.confidence === 'number' && (
                             <span style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                              {item.confidence}% confidence
+                              {item.confidence}% {t('common.confidence')}
                             </span>
                           )}
                         </td>
@@ -1215,10 +1266,12 @@ const HistoryPage = () => {
                           <div className="kv-history-summary-line">{item.resultSummary}</div>
                         </td>
                         <td>
-                          <Badge variant={getStatusBadgeVariant(item.status)}>{item.status}</Badge>
+                          <Badge variant={getStatusBadgeVariant(item.status)}>
+                            {tStatus(item.status)}
+                          </Badge>
                         </td>
                         <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
-                          {formatDateTime(item.createdAt)}
+                          {formatDateTime(item.createdAt, locale, t('common.unavailable'))}
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6 }}>
@@ -1228,16 +1281,16 @@ const HistoryPage = () => {
                               icon={FiEye}
                               onClick={() => handleOpenDetail(item)}
                             >
-                              View
+                              {t('history.openInspection')}
                             </Button>
                             <Button
                               variant="danger"
                               size="sm"
                               icon={FiTrash2}
-                              aria-label={`Delete ${item.title}`}
+                              aria-label={`${t('uploader.remove')} ${item.title}`}
                               onClick={() => setDeleteTarget(item)}
                             >
-                              Delete
+                              {t('uploader.remove')}
                             </Button>
                           </div>
                         </td>
@@ -1251,7 +1304,7 @@ const HistoryPage = () => {
             {pagination.totalPages > 1 && (
               <div className="kv-pagination-bar">
                 <span className="kv-pagination-info">
-                  Page {pagination.page} of {pagination.totalPages} ({pagination.totalItems} total)
+                  {pagination.page} / {pagination.totalPages} ({pagination.totalItems})
                 </span>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <Button
@@ -1261,7 +1314,7 @@ const HistoryPage = () => {
                     disabled={!pagination.hasPrevPage}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
                   >
-                    Previous
+                    &lt;
                   </Button>
                   <Button
                     variant="secondary"
@@ -1270,7 +1323,7 @@ const HistoryPage = () => {
                     disabled={!pagination.hasNextPage}
                     onClick={() => setPage((p) => p + 1)}
                   >
-                    Next
+                    &gt;
                   </Button>
                 </div>
               </div>
@@ -1281,9 +1334,10 @@ const HistoryPage = () => {
 
       <ConfirmModal
         isOpen={Boolean(deleteTarget)}
-        title="Permanently Delete Record?"
-        message={`This will permanently delete "${deleteTarget?.title}" from MongoDB and remove its stored image(s) from Cloudinary. This action cannot be undone.`}
-        confirmLabel={deleting ? 'Deleting...' : 'Delete Permanently'}
+        title={t('uploader.remove')}
+        message={`${deleteTarget?.title || ''}`}
+        confirmLabel={deleting ? t('common.loading') : t('uploader.remove')}
+        cancelLabel={t('common.cancel')}
         confirmLoading={deleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => !deleting && setDeleteTarget(null)}

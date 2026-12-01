@@ -1,3 +1,4 @@
+import { resolveRequestLanguage } from '../services/ai/languageUtils.js';
 import { AI_TASKS, orchestrateAIWorkflow } from '../services/ai/orchestrator.js';
 import {
   fetchWeatherByCoordinates,
@@ -120,10 +121,12 @@ export const getWeatherForecast = async (req, res, next) => {
 export const getWeatherIntelligence = async (req, res, next) => {
   try {
     const weatherBundle = await resolveWeatherBundleFromParams(req.query);
+    const language = resolveRequestLanguage(req);
     const intelligence = await orchestrateAIWorkflow(AI_TASKS.WEATHER_INTELLIGENCE, {
       location: weatherBundle.location,
       current: weatherBundle.current,
       forecast: weatherBundle.forecast,
+      language,
     });
 
     return sendSuccess(res, {
@@ -172,11 +175,13 @@ export const generateCropRecommendations = async (req, res, next) => {
       );
     }
 
+    const language = resolveRequestLanguage(req);
     const intelligence = await orchestrateAIWorkflow(AI_TASKS.WEATHER_INTELLIGENCE, {
       location: weatherData.location,
       current: weatherData.current,
       forecast: weatherData.forecast,
       crops,
+      language,
     });
 
     return sendSuccess(res, {

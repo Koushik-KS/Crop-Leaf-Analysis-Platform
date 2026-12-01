@@ -11,8 +11,10 @@ import {
   FiMail,
 } from 'react-icons/fi';
 import Button from '../components/common/Button';
+import LanguageSelector from '../components/common/LanguageSelector';
 import SupportedCropsBar from '../components/common/SupportedCropsBar';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { ROUTES } from '../utils/constants';
 
@@ -23,6 +25,7 @@ const LoginPage = () => {
   const location = useLocation();
   const { login } = useAuth();
   const { showToast } = useToast();
+  const { t } = useLanguage();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -36,23 +39,23 @@ const LoginPage = () => {
 
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail || !password) {
-      setError('Email and password are required.');
+      setError(t('auth.loginRequiredError'));
       return;
     }
 
     if (!EMAIL_REGEX.test(normalizedEmail)) {
-      setError('Please enter a valid email address.');
+      setError(t('auth.invalidEmailError'));
       return;
     }
 
     setSubmitting(true);
     try {
       await login({ email: normalizedEmail, password });
-      showToast('Logged in successfully.', 'success');
+      showToast(t('auth.loginSuccess'), 'success');
       const destination = location.state?.from?.pathname || ROUTES.HOME;
       navigate(destination, { replace: true });
     } catch (err) {
-      setError(err.message || 'Unable to sign in. Please check your credentials.');
+      setError(err.message || t('auth.loginFailedError'));
     } finally {
       setSubmitting(false);
     }
@@ -66,38 +69,47 @@ const LoginPage = () => {
             <FiFeather size={20} />
           </span>
           <div>
-            <div className="kv-auth-brand-title">KisanVision AI</div>
-            <div className="kv-auth-brand-sub">Agentic AI for Agriculture</div>
+            <div className="kv-auth-brand-title">{t('common.appName')}</div>
+            <div className="kv-auth-brand-sub">{t('common.agenticTagline')}</div>
           </div>
         </div>
 
         <div className="kv-auth-hero-copy">
-          <h1>Agricultural Intelligence for Specialty Crops</h1>
-          <p>
-            Sign in to access your KisanVision AI workspace for crop validation, disease
-            detection, plant identification, multi-image screening, and weather guidance.
-          </p>
+          <h1>{t('auth.loginHeroTitle')}</h1>
+          <p>{t('auth.loginHeroDesc')}</p>
 
           <div className="kv-auth-highlights">
             <div className="kv-auth-highlight-item">
               <FiCheckCircle size={16} />
-              <span>Dedicated to Coffee, Black Pepper, Ginger, Cardamom, and Arecanut</span>
+              <span>{t('auth.loginHighlight1')}</span>
             </div>
             <div className="kv-auth-highlight-item">
               <FiCheckCircle size={16} />
-              <span>Private account history and secure session management</span>
+              <span>{t('auth.loginHighlight2')}</span>
             </div>
           </div>
         </div>
 
-        <SupportedCropsBar label="Supported Crops" />
+        <SupportedCropsBar label={t('common.supportedCrops')} />
       </section>
 
       <section className="kv-auth-panel">
         <div className="kv-auth-card">
-          <div className="kv-auth-card-header">
-            <h2>Sign In</h2>
-            <p>Access your KisanVision AI dashboard</p>
+          <div
+            className="kv-auth-card-header"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <h2>{t('auth.signInTitle')}</h2>
+              <p>{t('auth.signInSub')}</p>
+            </div>
+            <LanguageSelector compact />
           </div>
 
           {error && (
@@ -110,7 +122,7 @@ const LoginPage = () => {
           <form onSubmit={handleSubmit} className="kv-form" noValidate>
             <div className="kv-form-field">
               <label htmlFor="login-email" className="kv-form-label">
-                Email Address
+                {t('auth.emailLabel')}
               </label>
               <div className="kv-input-icon-wrap">
                 <FiMail size={16} className="kv-input-icon" />
@@ -119,7 +131,7 @@ const LoginPage = () => {
                   type="email"
                   autoComplete="email"
                   className="kv-input kv-input-with-icon"
-                  placeholder="farmer@example.com"
+                  placeholder={t('auth.emailPlaceholder')}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={submitting}
@@ -129,7 +141,7 @@ const LoginPage = () => {
 
             <div className="kv-form-field">
               <label htmlFor="login-password" className="kv-form-label">
-                Password
+                {t('auth.passwordLabel')}
               </label>
               <div className="kv-password-wrap kv-input-icon-wrap">
                 <FiLock size={16} className="kv-input-icon" />
@@ -138,7 +150,7 @@ const LoginPage = () => {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   className="kv-input kv-input-with-icon kv-input-with-toggle"
-                  placeholder="Enter your password"
+                  placeholder={t('auth.passwordPlaceholder')}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={submitting}
@@ -147,7 +159,7 @@ const LoginPage = () => {
                   type="button"
                   className="kv-password-toggle"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                 >
                   {showPassword ? <FiEyeOff size={16} /> : <FiEye size={16} />}
                 </button>
@@ -161,14 +173,14 @@ const LoginPage = () => {
               icon={FiLogIn}
               loading={submitting}
             >
-              Sign In
+              {t('auth.signInBtn')}
             </Button>
           </form>
 
           <p className="kv-auth-footer">
-            New to KisanVision AI?{' '}
+            {t('auth.noAccount')}{' '}
             <Link to={ROUTES.REGISTER} className="kv-auth-link">
-              Create an account
+              {t('auth.createAccountLink')}
             </Link>
           </p>
         </div>

@@ -33,23 +33,24 @@ import SupportedCropsBar from '../components/common/SupportedCropsBar';
 import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
 import { MAX_BATCH_IMAGES } from '../utils/constants';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { runMultiImageAnalysis } from '../services/aiService';
 
-const getItemBadge = (item) => {
+const getItemBadge = (item, tStatus) => {
   if (item.processingStatus === 'REJECTED') {
-    return { variant: 'danger', label: 'Rejected', icon: FiXCircle };
+    return { variant: 'danger', label: tStatus('REJECTED'), icon: FiXCircle };
   }
   if (item.processingStatus === 'NOT_PROCESSED' || item.processingStatus === 'FAILED') {
-    return { variant: 'warning', label: 'Not Processed', icon: FiSlash };
+    return { variant: 'warning', label: tStatus('NOT_PROCESSED'), icon: FiSlash };
   }
   if (item.diseaseStatus === 'HEALTHY') {
-    return { variant: 'success', label: 'Healthy', icon: FiCheckCircle };
+    return { variant: 'success', label: tStatus('HEALTHY'), icon: FiCheckCircle };
   }
   if (item.diseaseStatus === 'DISEASED') {
-    return { variant: 'danger', label: 'Diseased', icon: FiAlertTriangle };
+    return { variant: 'danger', label: tStatus('DISEASED'), icon: FiAlertTriangle };
   }
-  return { variant: 'warning', label: 'Uncertain', icon: FiHelpCircle };
+  return { variant: 'warning', label: tStatus('UNCERTAIN'), icon: FiHelpCircle };
 };
 
 const renderBulletList = (items, emptyText) => {
@@ -77,6 +78,7 @@ const renderBulletList = (items, emptyText) => {
 
 const MultiImageAnalysisPage = () => {
   const { showToast } = useToast();
+  const { t, tCrop, tStatus } = useLanguage();
   const [files, setFiles] = useState([]);
   const [analyzing, setAnalyzing] = useState(false);
   const [batchResult, setBatchResult] = useState(null);
@@ -119,13 +121,15 @@ const MultiImageAnalysisPage = () => {
 
       if (batch?.quotaExceeded) {
         showToast(
-          batch.quotaErrorMessage ||
-            'Gemini AI quota exceeded mid-batch. Completed results were saved.',
+          batch.quotaErrorMessage || t('multi.quotaWarning'),
           'error'
         );
       } else {
         showToast(
-          `Batch completed: ${batch?.summary?.successfullyAnalyzed || 0} analyzed, ${batch?.summary?.rejected || 0} rejected.`,
+          t('multi.batchCompletedToast', {
+            analyzed: batch?.summary?.successfullyAnalyzed || 0,
+            rejected: batch?.summary?.rejected || 0,
+          }),
           'success'
         );
       }
@@ -137,7 +141,7 @@ const MultiImageAnalysisPage = () => {
           setSelectedIndex(partialBatch.items[0].index);
         }
       }
-      const msg = err.message || 'Unable to analyze batch. Please try again.';
+      const msg = err.message || t('multi.batchError');
       setApiError(msg);
       showToast(msg, 'error');
     } finally {
@@ -161,14 +165,14 @@ const MultiImageAnalysisPage = () => {
   const healthChartData =
     summary && summary.healthy + summary.diseased > 0
       ? [
-          { name: 'Healthy', value: summary.healthy, color: '#16a34a' },
-          { name: 'Diseased', value: summary.diseased, color: '#dc2626' },
+          { name: tStatus('HEALTHY'), value: summary.healthy, color: '#16a34a' },
+          { name: tStatus('DISEASED'), value: summary.diseased, color: '#dc2626' },
         ]
       : [];
 
   const cropChartData = summary
     ? Object.entries(summary.cropDistribution || {}).map(([crop, count]) => ({
-        crop,
+        crop: tCrop(crop),
         count,
       }))
     : [];
@@ -192,7 +196,7 @@ const MultiImageAnalysisPage = () => {
             gap: 12,
           }}
         >
-          <SupportedCropsBar label="Supported Crops (Max 5 images per batch)" />
+          <SupportedCropsBar label={t('multi.supportedLabel')} />
           {(batchResult || apiError) && (
             <Button
               variant="secondary"
@@ -201,7 +205,7 @@ const MultiImageAnalysisPage = () => {
               disabled={analyzing}
               onClick={handleReset}
             >
-              New Batch
+              {t('multi.newBatch')}
             </Button>
           )}
         </div>
@@ -209,8 +213,8 @@ const MultiImageAnalysisPage = () => {
 
       <div className="kv-split-layout">
         <Card
-          title="Upload Multiple Crop Images"
-          subtitle={`Validate and analyze up to ${MAX_BATCH_IMAGES} images independently in one batch.`}
+          title={t('multi.uploadTitle')}
+          subtitle={t('multi.uploadSub', { max: MAX_BATCH_IMAGES })}
           icon={FiLayers}
         >
           <ImageUploader
@@ -218,12 +222,12 @@ const MultiImageAnalysisPage = () => {
             maxFiles={MAX_BATCH_IMAGES}
             files={files}
             onFilesChange={handleFilesChange}
-            title="Upload Up to 5 Plant Images"
-            hint="Each image is validated individually (JPG, JPEG, PNG, WEBP up to 10 MB each)"
+            title={t('multi.uploaderTitle')}
+            hint={t('multi.uploaderHint')}
             primaryActionLabel={
               analyzing
-                ? `Processing Batch (${files.length}/${MAX_BATCH_IMAGES})...`
-                : `Upload & Analyze (${files.length}/${MAX_BATCH_IMAGES})`
+                ? t('multi.processingBtn', { count: files.length, max: MAX_BATCH_IMAGES })
+                : t('multi.analyzeBtn', { count: files.length, max: MAX_BATCH_IMAGES })
             }
             onPrimaryAction={handleBatchAnalyze}
             actionLoading={analyzing}
@@ -249,7 +253,7 @@ const MultiImageAnalysisPage = () => {
                   icon={FiRefreshCw}
                   onClick={handleBatchAnalyze}
                 >
-                  Retry
+                  {t('common.retry')}
                 </Button>
               )}
             </div>
@@ -259,8 +263,7 @@ const MultiImageAnalysisPage = () => {
             <div className="kv-alert kv-alert-warning" role="alert">
               <FiAlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                {batchResult.quotaErrorMessage ||
-                  'Gemini AI quota or rate limit was exceeded during this batch. Completed results are preserved below; remaining images were marked Not Processed.'}
+                {batchResult.quotaErrorMessage || t('multi.quotaWarning')}
               </span>
             </div>
           )}
@@ -268,33 +271,31 @@ const MultiImageAnalysisPage = () => {
           {batchResult?.items?.some((item) => item.imageStorageError) && (
             <div className="kv-alert kv-alert-warning" role="alert">
               <FiAlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-              <span>
-                One or more batch images could not be stored in Cloudinary. Analysis results were saved without fabricating image URLs.
-              </span>
+              <span>{t('multi.cloudinaryWarning')}</span>
             </div>
           )}
 
           <section className="kv-grid-4" aria-label="Batch Overview Statistics">
             <StatCard
-              label="Total Uploaded"
+              label={t('multi.totalUploaded')}
               value={summary ? summary.totalUploaded : files.length}
               icon={FiUpload}
               tone="blue"
             />
             <StatCard
-              label="Successfully Analyzed"
+              label={t('multi.successfullyAnalyzed')}
               value={summary ? summary.successfullyAnalyzed : 0}
               icon={FiCheckCircle}
               tone="green"
             />
             <StatCard
-              label="Rejected"
+              label={t('multi.rejected')}
               value={summary ? summary.rejected : 0}
               icon={FiXCircle}
               tone="red"
             />
             <StatCard
-              label="Not Processed"
+              label={t('multi.notProcessed')}
               value={summary ? summary.notProcessed : 0}
               icon={FiSlash}
               tone="amber"
@@ -305,8 +306,8 @@ const MultiImageAnalysisPage = () => {
             <StatCard
               label={
                 summary && summary.healthy + summary.diseased > 0
-                  ? `Healthy (${summary.healthyPercentage}%)`
-                  : 'Healthy'
+                  ? `${tStatus('HEALTHY')} (${summary.healthyPercentage}%)`
+                  : tStatus('HEALTHY')
               }
               value={summary ? summary.healthy : 0}
               icon={FiCheckCircle}
@@ -315,15 +316,15 @@ const MultiImageAnalysisPage = () => {
             <StatCard
               label={
                 summary && summary.healthy + summary.diseased > 0
-                  ? `Diseased (${summary.diseasedPercentage}%)`
-                  : 'Diseased'
+                  ? `${tStatus('DISEASED')} (${summary.diseasedPercentage}%)`
+                  : tStatus('DISEASED')
               }
               value={summary ? summary.diseased : 0}
               icon={FiAlertTriangle}
               tone="red"
             />
             <StatCard
-              label="Uncertain"
+              label={tStatus('UNCERTAIN')}
               value={summary ? summary.uncertain : 0}
               icon={FiHelpCircle}
               tone="amber"
@@ -332,8 +333,8 @@ const MultiImageAnalysisPage = () => {
 
           <div className="kv-grid-2">
             <Card
-              title="Healthy vs Diseased"
-              subtitle="Calculated strictly from analyzed HEALTHY and DISEASED results."
+              title={t('multi.healthyDiseasedSplit')}
+              subtitle={t('home.breakdownSub')}
               icon={FiPieChart}
             >
               {healthChartData.length > 0 ? (
@@ -361,19 +362,15 @@ const MultiImageAnalysisPage = () => {
               ) : (
                 <EmptyState
                   icon={FiPieChart}
-                  title="No Health Breakdown Yet"
-                  description={
-                    analyzing
-                      ? 'Validating and analyzing uploaded images sequentially...'
-                      : 'Healthy vs diseased chart will appear when at least one image resolves as HEALTHY or DISEASED.'
-                  }
+                  title={t('multi.emptyTitle')}
+                  description={analyzing ? t('multi.processingBtn', { count: files.length, max: MAX_BATCH_IMAGES }) : t('multi.emptyDesc')}
                 />
               )}
             </Card>
 
             <Card
-              title="Crop Distribution"
-              subtitle="Counts across successfully analyzed supported crops."
+              title={t('multi.cropDistribution')}
+              subtitle={t('home.cropBreakdownSub')}
               icon={FiBarChart2}
             >
               {cropChartData.length > 0 ? (
@@ -391,8 +388,8 @@ const MultiImageAnalysisPage = () => {
               ) : (
                 <EmptyState
                   icon={FiBarChart2}
-                  title="No Crop Distribution Yet"
-                  description="Only validated and successfully analyzed images are counted here."
+                  title={t('multi.noChartData')}
+                  description={t('multi.emptyDesc')}
                 />
               )}
             </Card>
@@ -400,8 +397,8 @@ const MultiImageAnalysisPage = () => {
 
           {diseaseChartData.length > 0 && (
             <Card
-              title="Disease Distribution"
-              subtitle="Actual diseases identified across diseased images in this batch."
+              title={t('multi.diseaseDistribution')}
+              subtitle={t('home.frequentDiseasesSub')}
               icon={FiAlertTriangle}
             >
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -418,20 +415,20 @@ const MultiImageAnalysisPage = () => {
 
       <div className="kv-split-layout">
         <Card
-          title="Individual Image Results"
-          subtitle="Click any image card to inspect detailed findings or rejection reasons."
+          title={t('multi.resultsTitle')}
+          subtitle={t('multi.resultsSub')}
           icon={FiLayers}
         >
           {items.length === 0 ? (
             <EmptyState
               icon={FiLayers}
-              title={analyzing ? 'Processing Batch Images...' : 'No Individual Cards Yet'}
-              description="Upload 1 to 5 images and click Upload & Analyze to inspect each image independently."
+              title={analyzing ? t('multi.processingBtn', { count: files.length, max: MAX_BATCH_IMAGES }) : t('multi.emptyTitle')}
+              description={t('multi.emptyDesc')}
             />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {items.map((item) => {
-                const badgeMeta = getItemBadge(item);
+                const badgeMeta = getItemBadge(item, tStatus);
                 const BadgeIcon = badgeMeta.icon;
                 const thumbSrc = item.imageUrl || previewMap[item.index];
                 const isSelected = selectedIndex === item.index;
@@ -515,13 +512,13 @@ const MultiImageAnalysisPage = () => {
                         }}
                       >
                         {item.processingStatus === 'ANALYZED'
-                          ? `${item.crop} — ${
+                          ? `${tCrop(item.crop)} — ${
                               item.diseaseName ||
                               (item.diseaseStatus === 'HEALTHY'
-                                ? 'Healthy'
-                                : 'Inconclusive')
+                                ? tStatus('HEALTHY')
+                                : tStatus('UNCERTAIN'))
                             }${typeof item.confidence === 'number' ? ` (${item.confidence}%)` : ''}`
-                          : item.rejectionReason || item.validationStatus}
+                          : item.rejectionReason || tStatus(item.validationStatus)}
                       </div>
                     </div>
                   </button>
@@ -532,27 +529,25 @@ const MultiImageAnalysisPage = () => {
         </Card>
 
         <Card
-          title="Selected Image Details"
-          subtitle={
-            selectedItem
-              ? `Inspecting ${selectedItem.fileName}`
-              : 'Select an analyzed, rejected, or not-processed image card.'
-          }
+          title={t('multi.itemInspectionTitle', { num: selectedItem ? selectedItem.index + 1 : '-' })}
+          subtitle={selectedItem ? selectedItem.fileName : t('multi.resultsSub')}
           icon={FiInfo}
         >
           {!selectedItem ? (
             <EmptyState
               icon={FiInfo}
-              title="No Image Selected"
-              description="Click an individual image result card on the left to inspect its full details."
+              title={t('multi.emptyTitle')}
+              description={t('multi.resultsSub')}
             />
           ) : selectedItem.processingStatus !== 'ANALYZED' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <Badge variant={getItemBadge(selectedItem).variant}>
-                  {getItemBadge(selectedItem).label}
+                <Badge variant={getItemBadge(selectedItem, tStatus).variant}>
+                  {getItemBadge(selectedItem, tStatus).label}
                 </Badge>
-                <Badge variant="neutral">Status: {selectedItem.validationStatus}</Badge>
+                <Badge variant="neutral">
+                  {t('common.status')}: {tStatus(selectedItem.validationStatus)}
+                </Badge>
               </div>
               <div
                 className={`kv-alert ${
@@ -563,27 +558,30 @@ const MultiImageAnalysisPage = () => {
               >
                 <FiAlertCircle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>
-                  {selectedItem.rejectionReason ||
-                    'This image was not analyzed.'}
+                  {selectedItem.rejectionReason || tStatus('NOT_PROCESSED')}
                 </span>
               </div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                <Badge variant={getItemBadge(selectedItem).variant}>
-                  {getItemBadge(selectedItem).label}
+                <Badge variant={getItemBadge(selectedItem, tStatus).variant}>
+                  {getItemBadge(selectedItem, tStatus).label}
                 </Badge>
-                {selectedItem.crop && <Badge variant="success">{selectedItem.crop}</Badge>}
+                {selectedItem.crop && <Badge variant="success">{tCrop(selectedItem.crop)}</Badge>}
                 {typeof selectedItem.confidence === 'number' && (
-                  <Badge variant="info">Confidence: {selectedItem.confidence}%</Badge>
+                  <Badge variant="info">
+                    {t('common.confidence')}: {selectedItem.confidence}%
+                  </Badge>
                 )}
                 {selectedItem.severity && (
-                  <Badge variant="neutral">Severity: {selectedItem.severity}</Badge>
+                  <Badge variant="neutral">
+                    {t('common.severity')}: {tStatus(selectedItem.severity)}
+                  </Badge>
                 )}
                 {typeof selectedItem.estimatedAffectedAreaPercent === 'number' && (
                   <Badge variant="neutral">
-                    Est. Affected Area: {selectedItem.estimatedAffectedAreaPercent}%
+                    {t('multi.affectedAreaLabel')}: {selectedItem.estimatedAffectedAreaPercent}%
                   </Badge>
                 )}
               </div>
@@ -591,7 +589,7 @@ const MultiImageAnalysisPage = () => {
               {selectedItem.diseaseName && (
                 <div>
                   <div style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                    Identified Disease
+                    {t('common.diseaseName')}
                   </div>
                   <h3 style={{ fontSize: 17, fontWeight: 700 }}>{selectedItem.diseaseName}</h3>
                 </div>
@@ -599,7 +597,9 @@ const MultiImageAnalysisPage = () => {
 
               {selectedItem.summary && (
                 <div>
-                  <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>Summary</h4>
+                  <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
+                    {t('multi.summaryLabel')}
+                  </h4>
                   <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                     {selectedItem.summary}
                   </p>
@@ -609,7 +609,7 @@ const MultiImageAnalysisPage = () => {
               {selectedItem.diseaseExplanation && (
                 <div>
                   <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                    Explanation
+                    {t('disease.explanation')}
                   </h4>
                   <p style={{ fontSize: 13, color: 'var(--kv-text-secondary)' }}>
                     {selectedItem.diseaseExplanation}
@@ -620,23 +620,21 @@ const MultiImageAnalysisPage = () => {
               <div className="kv-grid-2">
                 <div>
                   <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                    Visible Symptoms
+                    {t('multi.symptomsLabel')}
                   </h4>
                   {renderBulletList(
                     selectedItem.symptoms,
-                    selectedItem.diseaseStatus === 'HEALTHY'
-                      ? 'No disease symptoms observed.'
-                      : 'No symptoms listed.'
+                    t('disease.noSymptoms')
                   )}
                 </div>
 
                 <div>
                   <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                    Visual Evidence
+                    {t('disease.visualEvidence')}
                   </h4>
                   {renderBulletList(
                     selectedItem.visualEvidence,
-                    'No visual evidence notes.'
+                    t('disease.noVisualEvidence')
                   )}
                 </div>
               </div>
@@ -644,21 +642,21 @@ const MultiImageAnalysisPage = () => {
               <div className="kv-grid-2">
                 <div>
                   <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                    Management Recommendations
+                    {t('multi.managementLabel')}
                   </h4>
                   {renderBulletList(
                     selectedItem.managementRecommendations,
-                    'No management recommendations.'
+                    t('common.noItemsRecorded')
                   )}
                 </div>
 
                 <div>
                   <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                    Preventive Measures
+                    {t('disease.preventiveMeasures')}
                   </h4>
                   {renderBulletList(
                     selectedItem.preventiveMeasures,
-                    'No preventive measures listed.'
+                    t('disease.noPrevention')
                   )}
                 </div>
               </div>
@@ -666,11 +664,11 @@ const MultiImageAnalysisPage = () => {
               {selectedItem.treatmentGuidance?.length > 0 && (
                 <div>
                   <h4 style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>
-                    Treatment Guidance
+                    {t('disease.treatmentGuidance')}
                   </h4>
                   {renderBulletList(
                     selectedItem.treatmentGuidance,
-                    'No specific treatment guidance.'
+                    t('disease.noTreatment')
                   )}
                 </div>
               )}

@@ -200,25 +200,18 @@ export const testGeminiConnection = async ({
 };
 
 /**
- * Execute a structured-JSON multimodal Gemini call with timeout, safe error mapping,
- * and per-user isolated API key & model resolution.
+ * Shared execution wrapper for Gemini generateContent calls with timeout + client disconnect handling.
  */
-export const generateStructuredVisionJSON = async ({
-  imageBuffer,
-  mimeType,
-  systemInstruction,
-  userPrompt,
-  responseSchema,
-  temperature = 0.1,
+const executeGeminiGenerateContent = async ({
   apiKey,
   model,
   timeoutMs: timeoutOverride,
-  stageName = 'AI image analysis',
+  stageName = 'AI request',
   abortSignal,
+  requestFactory,
 }) => {
   const effectiveModel = model || env.geminiModel || 'gemini-3.5-flash';
   const { client, effectiveKey } = getClientForKey(apiKey);
-  const base64Image = imageBuffer.toString('base64');
   const timeoutMs =
     typeof timeoutOverride === 'number' && timeoutOverride > 0
       ? timeoutOverride
@@ -255,7 +248,46 @@ export const generateStructuredVisionJSON = async ({
   });
 
   try {
-    const response = await Promise.race([
+    return await Promise.race([
+      requestFactory({ client, model: effectiveModel, signal: controller.signal }),
+      abortPromise,
+    ]);
+  } catch (err) {
+    throw mapGeminiError(err, effectiveModel, effectiveKey, stageName);
+  } finally {
+    clearTimeout(timeoutId);
+    if (abortSignal && onExternalAbort) {
+      abortSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+};
+
+/**
+ * Execute a structured-JSON multimodal Gemini call with timeout, safe error mapping,
+ * and per-user isolated API key & model resolution.
+ */
+export const generateStructuredVisionJSON = async ({
+  imageBuffer,
+  mimeType,
+  systemInstruction,
+  userPrompt,
+  responseSchema,
+  temperature = 0.1,
+  apiKey,
+  model,
+  timeoutMs,
+  stageName = 'AI image analysis',
+  abortSignal,
+}) => {
+  const base64Image = imageBuffer.toString('base64');
+
+  const response = await executeGeminiGenerateContent({
+    apiKey,
+    model,
+    timeoutMs,
+    stageName,
+    abortSignal,
+    requestFactory: ({ client, model: effectiveModel, signal }) =>
       client.models.generateContent({
         model: effectiveModel,
         contents: [
@@ -270,40 +302,75 @@ export const generateStructuredVisionJSON = async ({
           },
         ],
         config: {
-          abortSignal: controller.signal,
+          abortSignal: signal,
           systemInstruction,
           responseMimeType: 'application/json',
           responseSchema,
           temperature,
         },
       }),
-      abortPromise,
-    ]);
+  });
 
-    const rawText = response?.text;
-    if (!rawText || typeof rawText !== 'string') {
-      throw new AppError(
-        'AI returned an empty response.',
-        502,
-        'AI_MALFORMED_RESPONSE'
-      );
-    }
-
-    try {
-      return JSON.parse(stripJsonCodeFence(rawText));
-    } catch {
-      throw new AppError(
-        'AI returned malformed structured data.',
-        502,
-        'AI_MALFORMED_RESPONSE'
-      );
-    }
-  } catch (err) {
-    throw mapGeminiError(err, effectiveModel, effectiveKey, stageName);
-  } finally {
-    clearTimeout(timeoutId);
-    if (abortSignal && onExternalAbort) {
-      abortSignal.removeEventListener('abort', onExternalAbort);
-    }
+  const rawText = response?.text;
+  if (!rawText || typeof rawText !== 'string') {
+    throw new AppError(
+      'AI returned an empty response.',
+      502,
+      'AI_MALFORMED_RESPONSE'
+    );
   }
+
+  try {
+    return JSON.parse(stripJsonCodeFence(rawText));
+  } catch {
+    throw new AppError(
+      'AI returned malformed structured data.',
+      502,
+      'AI_MALFORMED_RESPONSE'
+    );
+  }
+};
+
+/**
+ * Execute a conversational text Gemini call with system instructions and chat history,
+ * reusing per-user isolated API keys, timeouts, and error sanitization.
+ */
+export const generateContextualChatReply = async ({
+  systemInstruction,
+  contents,
+  temperature = 0.35,
+  apiKey,
+  model,
+  timeoutMs,
+  stageName = 'AI Context Chat',
+  abortSignal,
+}) => {
+  const response = await executeGeminiGenerateContent({
+    apiKey,
+    model,
+    timeoutMs,
+    stageName,
+    abortSignal,
+    requestFactory: ({ client, model: effectiveModel, signal }) =>
+      client.models.generateContent({
+        model: effectiveModel,
+        contents,
+        config: {
+          abortSignal: signal,
+          systemInstruction,
+          temperature,
+        },
+      }),
+  });
+
+  const replyText = response?.text;
+  if (!replyText || typeof replyText !== 'string' || !replyText.trim()) {
+    throw new AppError(
+      'AI returned an empty chat response.',
+      502,
+      'AI_MALFORMED_RESPONSE'
+    );
+  }
+
+  return replyText.trim();
 };

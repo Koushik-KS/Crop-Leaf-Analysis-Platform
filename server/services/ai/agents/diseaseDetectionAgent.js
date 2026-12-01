@@ -1,4 +1,5 @@
 import { generateStructuredVisionJSON } from '../geminiService.js';
+import { normalizeLanguage } from '../languageUtils.js';
 import {
   buildDiseaseDetectionSystemInstruction,
   buildDiseaseDetectionUserPrompt,
@@ -16,15 +17,17 @@ export const runDiseaseDetectionAgent = async ({
   imageBuffer,
   mimeType,
   crop,
+  language = 'en',
   geminiConfig = {},
   timeoutMs,
   abortSignal,
 }) => {
+  const normalizedLang = normalizeLanguage(language);
   const rawResult = await generateStructuredVisionJSON({
     imageBuffer,
     mimeType,
-    systemInstruction: buildDiseaseDetectionSystemInstruction(crop),
-    userPrompt: buildDiseaseDetectionUserPrompt(crop),
+    systemInstruction: buildDiseaseDetectionSystemInstruction(crop, normalizedLang),
+    userPrompt: buildDiseaseDetectionUserPrompt(crop, normalizedLang),
     responseSchema: DISEASE_DETECTION_GEMINI_SCHEMA,
     temperature: 0.15,
     apiKey: geminiConfig.apiKey,
@@ -34,5 +37,5 @@ export const runDiseaseDetectionAgent = async ({
     abortSignal,
   });
 
-  return validateDiseaseDetectionResponse(rawResult, crop);
+  return validateDiseaseDetectionResponse(rawResult, crop, normalizedLang);
 };

@@ -17,6 +17,15 @@ export const getStoredToken = () => {
   }
 };
 
+export const getStoredLanguage = () => {
+  try {
+    const raw = localStorage.getItem('kv_preferred_language');
+    return raw === 'kn' ? 'kn' : 'en';
+  } catch {
+    return 'en';
+  }
+};
+
 export const setStoredToken = (token) => {
   try {
     if (token) {
@@ -42,6 +51,7 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  config.headers['X-Language'] = getStoredLanguage();
   if (config.data instanceof FormData) {
     delete config.headers['Content-Type'];
   }

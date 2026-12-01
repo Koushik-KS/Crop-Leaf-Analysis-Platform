@@ -36,50 +36,47 @@ import EmptyState from '../components/common/EmptyState';
 import StatCard from '../components/common/StatCard';
 import SupportedCropsBar from '../components/common/SupportedCropsBar';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { fetchAnalyticsOverview } from '../services/analyticsService';
 import { fetchCurrentWeather } from '../services/weatherService';
 import { ROUTES } from '../utils/constants';
 
 const FEATURE_CARDS = [
   {
-    title: 'Disease Detection',
-    description:
-      'Analyze leaf and crop images using specialized validation and disease detection agents.',
+    titleKey: 'home.featureDiseaseTitle',
+    descKey: 'home.featureDiseaseDesc',
     path: ROUTES.DISEASE_DETECTION,
     icon: FiActivity,
-    cta: 'Open Disease Detection',
+    ctaKey: 'home.featureDiseaseCta',
   },
   {
-    title: 'Plant Identification',
-    description:
-      'Identify supported plantation crops with botanical details, traits, and agricultural uses.',
+    titleKey: 'home.featurePlantTitle',
+    descKey: 'home.featurePlantDesc',
     path: ROUTES.PLANT_IDENTIFICATION,
     icon: FiSearch,
-    cta: 'Open Plant Identification',
+    ctaKey: 'home.featurePlantCta',
   },
   {
-    title: 'Multi Image Analysis',
-    description:
-      'Upload up to 5 images at once for individual validation, screening, and batch insights.',
+    titleKey: 'home.featureMultiTitle',
+    descKey: 'home.featureMultiDesc',
     path: ROUTES.MULTI_IMAGE_ANALYSIS,
     icon: FiLayers,
-    cta: 'Open Multi Image Analysis',
+    ctaKey: 'home.featureMultiCta',
   },
   {
-    title: 'Weather Prediction',
-    description:
-      'Retrieve real weather forecasts and weather-aware recommendations for supported crops.',
+    titleKey: 'home.featureWeatherTitle',
+    descKey: 'home.featureWeatherDesc',
     path: ROUTES.WEATHER_PREDICTION,
     icon: FiCloudRain,
-    cta: 'Open Weather Prediction',
+    ctaKey: 'home.featureWeatherCta',
   },
 ];
 
-const formatDateTime = (isoDate) => {
-  if (!isoDate) return 'Unavailable';
+const formatDateTime = (isoDate, locale = 'en-IN', fallback = 'Unavailable') => {
+  if (!isoDate) return fallback;
   const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return 'Unavailable';
-  return parsed.toLocaleString('en-IN', {
+  if (Number.isNaN(parsed.getTime())) return fallback;
+  return parsed.toLocaleString(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
@@ -88,6 +85,7 @@ const formatDateTime = (isoDate) => {
 const HomePage = () => {
   const { apiHealth } = useOutletContext() || {};
   const { user } = useAuth();
+  const { t, tCrop, tStatus, locale } = useLanguage();
   const isApiOnline = apiHealth?.status === 'online';
 
   const [analytics, setAnalytics] = useState(null);
@@ -169,16 +167,14 @@ const HomePage = () => {
       <section className="kv-hero-banner">
         <span className="kv-hero-badge">
           <FiCpu size={14} />
-          <span>Agentic AI Agricultural Platform</span>
+          <span>{t('home.heroBadge')}</span>
         </span>
         <h2 className="kv-hero-title">
-          {user?.name ? `Welcome back, ${user.name}` : 'Welcome to KisanVision AI'}
+          {user?.name
+            ? t('home.welcomeUser', { name: user.name })
+            : t('home.welcomeGuest')}
         </h2>
-        <p className="kv-hero-desc">
-          An Agentic AI-powered agricultural intelligence assistant built for Coffee, Black Pepper,
-          Ginger, Cardamom, and Arecanut. Validate crop images, detect diseases, identify plants,
-          process multi-image batches, and evaluate real weather risks.
-        </p>
+        <p className="kv-hero-desc">{t('home.heroDesc')}</p>
       </section>
 
       <Card>
@@ -191,7 +187,7 @@ const HomePage = () => {
             gap: 12,
           }}
         >
-          <SupportedCropsBar label="Strictly Supported Crops" />
+          <SupportedCropsBar label={t('common.strictlySupportedCrops')} />
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             {liveWeather?.current && (
               <Link to={ROUTES.WEATHER_PREDICTION}>
@@ -199,19 +195,21 @@ const HomePage = () => {
                   {liveWeather.location?.name}:{' '}
                   {liveWeather.current.temperatureC !== null
                     ? `${liveWeather.current.temperatureC}°C`
-                    : 'Live Weather'}
+                    : t('home.liveWeather')}
                   {liveWeather.current.condition ? ` (${liveWeather.current.condition})` : ''}
                 </Badge>
               </Link>
             )}
             {loadingWeather && user?.location && (
-              <Badge variant="neutral">Loading {user.location} weather...</Badge>
+              <Badge variant="neutral">
+                {t('home.loadingWeather', { location: user.location })}
+              </Badge>
             )}
             <Badge
               variant={isApiOnline ? 'success' : 'warning'}
               icon={isApiOnline ? FiServer : FiAlertTriangle}
             >
-              {isApiOnline ? 'Backend Health: OK' : 'Backend Health: Pending / Offline'}
+              {isApiOnline ? t('home.healthOk') : t('home.healthOffline')}
             </Badge>
           </div>
         </div>
@@ -225,10 +223,10 @@ const HomePage = () => {
               <div className="kv-feature-icon">
                 <Icon size={22} />
               </div>
-              <h3 className="kv-feature-title">{feature.title}</h3>
-              <p className="kv-feature-desc">{feature.description}</p>
+              <h3 className="kv-feature-title">{t(feature.titleKey)}</h3>
+              <p className="kv-feature-desc">{t(feature.descKey)}</p>
               <span className="kv-feature-link">
-                <span>{feature.cta}</span>
+                <span>{t(feature.ctaKey)}</span>
                 <FiArrowRight size={14} />
               </span>
             </Link>
@@ -253,32 +251,32 @@ const HomePage = () => {
             onClick={loadDashboardAnalytics}
             loading={loadingAnalytics}
           >
-            Retry
+            {t('common.retry')}
           </Button>
         </div>
       )}
 
       <section className="kv-grid-4" aria-label="Database Activity Summary">
         <StatCard
-          label="Total Analyses"
+          label={t('home.totalAnalyses')}
           value={overview.totalAnalyses}
           icon={FiClock}
           tone="green"
         />
         <StatCard
-          label="Disease Detections"
+          label={t('home.diseaseDetections')}
           value={overview.diseaseDetections}
           icon={FiActivity}
           tone="red"
         />
         <StatCard
-          label="Plant Identifications"
+          label={t('home.plantIdentifications')}
           value={overview.plantIdentifications}
           icon={FiSearch}
           tone="blue"
         />
         <StatCard
-          label="Multi Image Batches"
+          label={t('home.multiImageBatches')}
           value={overview.multiImageBatches}
           icon={FiLayers}
           tone="amber"
@@ -286,8 +284,8 @@ const HomePage = () => {
       </section>
 
       <Card
-        title="Health & Image Processing Breakdown"
-        subtitle="Consistent metrics derived from MongoDB records without batch double-counting."
+        title={t('home.breakdownTitle')}
+        subtitle={t('home.breakdownSub')}
         icon={FiCheckCircle}
         action={
           <Button
@@ -297,30 +295,30 @@ const HomePage = () => {
             onClick={loadDashboardAnalytics}
             loading={loadingAnalytics}
           >
-            Refresh
+            {t('common.refresh')}
           </Button>
         }
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
           <Badge variant="info">
-            Images Submitted: {overview.totalImagesProcessed}
+            {t('home.totalImagesSubmitted')}: {overview.totalImagesProcessed}
           </Badge>
           <Badge variant="success">
-            Healthy Results: {overview.healthyDetections}
+            {t('home.healthyDetections')}: {overview.healthyDetections}
           </Badge>
           <Badge variant="danger">
-            Diseased Results: {overview.diseasedDetections}
+            {t('home.diseasedDetections')}: {overview.diseasedDetections}
           </Badge>
           <Badge variant="warning">
-            Uncertain: {overview.uncertainResults}
+            {t('home.uncertainResults')}: {overview.uncertainResults}
           </Badge>
           <Badge variant="neutral">
-            Rejected Batch Images: {overview.rejectedImages}
+            {t('home.rejectedImages')}: {overview.rejectedImages}
           </Badge>
           {mostFrequentDisease && (
             <Badge variant="danger" icon={FiAlertTriangle}>
-              Top Disease: {mostFrequentDisease.diseaseName} ({mostFrequentDisease.crop},{' '}
-              {mostFrequentDisease.count})
+              {t('home.mostFrequentPrefix')}: {mostFrequentDisease.diseaseName} (
+              {tCrop(mostFrequentDisease.crop)}, {mostFrequentDisease.count})
             </Badge>
           )}
         </div>
@@ -328,20 +326,20 @@ const HomePage = () => {
 
       <div className="kv-grid-2">
         <Card
-          title="30-Day Analysis Activity"
-          subtitle="Real MongoDB analysis timestamps across single and batch runs."
+          title={t('home.trendTitle')}
+          subtitle={t('home.trendSub')}
           icon={FiTrendingUp}
         >
           {loadingAnalytics ? (
             <div className="kv-weather-loading">
               <FiLoader size={20} className="kv-spin" color="var(--kv-primary)" />
-              <span>Loading activity timeline...</span>
+              <span>{t('home.loadingAnalytics')}</span>
             </div>
           ) : timeline.length === 0 ? (
             <EmptyState
               icon={FiTrendingUp}
-              title="No Activity in the Last 30 Days"
-              description="Charts appear automatically once your account has persisted analyses in MongoDB."
+              title={t('home.noTrendTitle')}
+              description={t('home.noTrendDesc')}
             />
           ) : (
             <div style={{ height: 230 }}>
@@ -358,7 +356,7 @@ const HomePage = () => {
                   <Area
                     type="monotone"
                     dataKey="totalAnalyses"
-                    name="Analyses"
+                    name={t('home.totalAnalyses')}
                     stroke="#15803d"
                     fill="#bbf7d0"
                     strokeWidth={2}
@@ -370,32 +368,32 @@ const HomePage = () => {
         </Card>
 
         <Card
-          title="Supported Crop Activity"
-          subtitle="Real analysis counts across Coffee, Black Pepper, Ginger, Cardamom, and Arecanut."
+          title={t('home.cropBreakdownTitle')}
+          subtitle={t('home.cropBreakdownSub')}
           icon={FiBarChart2}
         >
           {loadingAnalytics ? (
             <div className="kv-weather-loading">
               <FiLoader size={20} className="kv-spin" color="var(--kv-primary)" />
-              <span>Loading crop breakdown...</span>
+              <span>{t('home.loadingAnalytics')}</span>
             </div>
           ) : !hasCropActivity ? (
             <EmptyState
               icon={FiBarChart2}
-              title="No Crop Activity Recorded Yet"
-              description="Run an analysis on any of the 5 supported crops to see per-crop breakdown here."
+              title={t('home.noCropTitle')}
+              description={t('home.noCropDesc')}
             />
           ) : (
             <div style={{ height: 230 }}>
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={cropAnalytics}>
+                <BarChart data={cropAnalytics.map((c) => ({ ...c, cropLabel: tCrop(c.crop) }))}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e1e8e3" />
-                  <XAxis dataKey="crop" tick={{ fontSize: 11 }} />
+                  <XAxis dataKey="cropLabel" tick={{ fontSize: 11 }} />
                   <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                   <Tooltip />
                   <Bar
                     dataKey="totalCount"
-                    name="Total Records"
+                    name={t('home.totalAnalyses')}
                     fill="#15803d"
                     radius={[6, 6, 0, 0]}
                   />
@@ -408,8 +406,8 @@ const HomePage = () => {
 
       {diseaseDistribution.length > 0 && (
         <Card
-          title="Detected Diseases Breakdown"
-          subtitle="Actual diseases observed across your saved Disease Detection and Multi Image records."
+          title={t('home.frequentDiseasesTitle')}
+          subtitle={t('home.frequentDiseasesSub')}
           icon={FiAlertTriangle}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
@@ -419,7 +417,7 @@ const HomePage = () => {
                 variant="danger"
                 icon={FiAlertTriangle}
               >
-                {item.diseaseName} ({item.crop}): {item.count}
+                {item.diseaseName} ({tCrop(item.crop)}): {item.count}
               </Badge>
             ))}
           </div>
@@ -427,13 +425,13 @@ const HomePage = () => {
       )}
 
       <Card
-        title="Recent Analyses & Activity"
-        subtitle="Latest authenticated user analyses — click any entry to inspect its full History detail view."
+        title={t('home.recentTitle')}
+        subtitle={t('home.recentSub')}
         icon={FiClock}
         action={
           <Link to={ROUTES.HISTORY}>
             <Button variant="secondary" size="sm" icon={FiArrowRight}>
-              View All History
+              {t('home.viewAllHistory')}
             </Button>
           </Link>
         }
@@ -441,17 +439,17 @@ const HomePage = () => {
         {loadingAnalytics ? (
           <div className="kv-weather-loading">
             <FiLoader size={20} className="kv-spin" color="var(--kv-primary)" />
-            <span>Loading recent activity...</span>
+            <span>{t('home.loadingAnalytics')}</span>
           </div>
         ) : recentActivity.length === 0 ? (
           <EmptyState
             icon={FiClock}
-            title="No analyses recorded yet"
-            description="Your saved Disease Detection, Plant Identification, and Multi Image Analysis records from MongoDB will appear here."
+            title={t('home.noRecentTitle')}
+            description={t('home.noRecentDesc')}
             action={
               <Link to={ROUTES.DISEASE_DETECTION}>
                 <Button variant="primary" size="sm" icon={FiActivity}>
-                  Go to Disease Detection
+                  {t('home.featureDiseaseCta')}
                 </Button>
               </Link>
             }
@@ -466,11 +464,13 @@ const HomePage = () => {
               >
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 14 }}>
-                    {item.crop} — {item.title}
+                    {tCrop(item.crop)} — {item.title}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--kv-text-secondary)' }}>
-                    {formatDateTime(item.createdAt)}
-                    {typeof item.confidence === 'number' ? ` • ${item.confidence}% confidence` : ''}
+                    {formatDateTime(item.createdAt, locale, t('common.unavailable'))}
+                    {typeof item.confidence === 'number'
+                      ? ` • ${item.confidence}% ${t('common.confidence')}`
+                      : ''}
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -485,7 +485,7 @@ const HomePage = () => {
                           : 'warning'
                     }
                   >
-                    {item.status}
+                    {tStatus(item.status)}
                   </Badge>
                   <FiArrowRight size={14} color="var(--kv-text-muted)" />
                 </div>

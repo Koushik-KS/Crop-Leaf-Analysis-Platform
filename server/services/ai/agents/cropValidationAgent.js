@@ -1,7 +1,8 @@
 import { generateStructuredVisionJSON } from '../geminiService.js';
+import { normalizeLanguage } from '../languageUtils.js';
 import {
-  CROP_VALIDATION_SYSTEM_INSTRUCTION,
-  CROP_VALIDATION_USER_PROMPT,
+  buildCropValidationSystemInstruction,
+  buildCropValidationUserPrompt,
 } from '../prompts/cropValidationPrompt.js';
 import {
   CROP_VALIDATION_GEMINI_SCHEMA,
@@ -15,15 +16,17 @@ import {
 export const runCropValidationAgent = async ({
   imageBuffer,
   mimeType,
+  language = 'en',
   geminiConfig = {},
   timeoutMs,
   abortSignal,
 }) => {
+  const normalizedLang = normalizeLanguage(language);
   const rawResult = await generateStructuredVisionJSON({
     imageBuffer,
     mimeType,
-    systemInstruction: CROP_VALIDATION_SYSTEM_INSTRUCTION,
-    userPrompt: CROP_VALIDATION_USER_PROMPT,
+    systemInstruction: buildCropValidationSystemInstruction(normalizedLang),
+    userPrompt: buildCropValidationUserPrompt(normalizedLang),
     responseSchema: CROP_VALIDATION_GEMINI_SCHEMA,
     temperature: 0.1,
     apiKey: geminiConfig.apiKey,
@@ -33,5 +36,5 @@ export const runCropValidationAgent = async ({
     abortSignal,
   });
 
-  return validateCropValidationResponse(rawResult);
+  return validateCropValidationResponse(rawResult, normalizedLang);
 };

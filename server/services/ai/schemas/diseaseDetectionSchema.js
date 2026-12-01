@@ -1,12 +1,16 @@
 import { Type } from '@google/genai';
 import { SUPPORTED_CROPS } from '../../../config/constants.js';
 import AppError from '../../../utils/AppError.js';
+import { normalizeLanguage } from '../languageUtils.js';
 
 export const DISEASE_STATUSES = ['HEALTHY', 'DISEASED', 'UNCERTAIN'];
 export const SEVERITY_LEVELS = ['None', 'Mild', 'Moderate', 'Severe', 'Uncertain'];
 
 export const UNCERTAIN_DISEASE_MESSAGE =
   'Unable to identify the disease reliably from this image. Please upload a clearer image.';
+
+export const UNCERTAIN_DISEASE_MESSAGE_KN =
+  'ಈ ಚಿತ್ರದಿಂದ ರೋಗವನ್ನು ನಿಖರವಾಗಿ ಗುರುತಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಹೆಚ್ಚು ಸ್ಪಷ್ಟವಾದ ಚಿತ್ರವನ್ನು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.';
 
 /**
  * Gemini SDK structured output schema for Disease Detection Agent.
@@ -131,7 +135,8 @@ const cleanRequiredString = (value, fieldName) => {
 /**
  * Strictly validate and normalize Disease Detection Agent output on the backend.
  */
-export const validateDiseaseDetectionResponse = (raw, expectedCrop) => {
+export const validateDiseaseDetectionResponse = (raw, expectedCrop, language = 'en') => {
+  const isKn = normalizeLanguage(language) === 'kn';
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new AppError(
       'AI returned an invalid disease analysis structure.',
@@ -252,9 +257,9 @@ export const validateDiseaseDetectionResponse = (raw, expectedCrop) => {
     finalDiseaseName = null;
     finalSeverity = 'Uncertain';
     finalArea = null;
-    cleanedSummary = UNCERTAIN_DISEASE_MESSAGE;
+    cleanedSummary = isKn ? UNCERTAIN_DISEASE_MESSAGE_KN : UNCERTAIN_DISEASE_MESSAGE;
     if (!cleanedExplanation) {
-      cleanedExplanation = UNCERTAIN_DISEASE_MESSAGE;
+      cleanedExplanation = isKn ? UNCERTAIN_DISEASE_MESSAGE_KN : UNCERTAIN_DISEASE_MESSAGE;
     }
   }
 

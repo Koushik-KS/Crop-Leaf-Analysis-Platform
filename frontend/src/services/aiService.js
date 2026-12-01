@@ -1,4 +1,4 @@
-import api from './api';
+import api, { getStoredLanguage } from './api';
 
 export const validateCropImage = async (file) => {
   const formData = new FormData();
@@ -57,5 +57,32 @@ export const runMultiImageAnalysis = async (files) => {
 
 export const fetchMultiImageHistory = async (limit = 20) => {
   const response = await api.get(`/ai/multi-image-analysis?limit=${limit}`);
+  return response.data;
+};
+
+export const sendContextualChatMessage = async ({
+  contextType,
+  recordId = null,
+  analysisContext = null,
+  weatherSummary = null,
+  message,
+  messages = [],
+  language,
+}) => {
+  const response = await api.post(
+    '/ai/chat',
+    {
+      contextType,
+      recordId,
+      analysisContext,
+      weatherSummary,
+      message,
+      messages,
+      language: language || getStoredLanguage(),
+    },
+    {
+      timeout: 65000,
+    }
+  );
   return response.data;
 };

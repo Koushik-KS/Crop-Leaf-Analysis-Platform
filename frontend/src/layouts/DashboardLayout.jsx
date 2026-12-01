@@ -8,15 +8,16 @@ import { ROUTES } from '../utils/constants';
 import { checkBackendHealth } from '../services/healthService';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 
-const PAGE_TITLES = {
-  [ROUTES.HOME]: 'Home',
-  [ROUTES.DISEASE_DETECTION]: 'Disease Detection',
-  [ROUTES.PLANT_IDENTIFICATION]: 'Plant Identification',
-  [ROUTES.MULTI_IMAGE_ANALYSIS]: 'Multi Image Analysis',
-  [ROUTES.WEATHER_PREDICTION]: 'Weather Prediction',
-  [ROUTES.HISTORY]: 'History',
-  [ROUTES.PROFILE]: 'Profile',
+const PAGE_TITLE_KEYS = {
+  [ROUTES.HOME]: 'nav.home',
+  [ROUTES.DISEASE_DETECTION]: 'nav.diseaseDetection',
+  [ROUTES.PLANT_IDENTIFICATION]: 'nav.plantIdentification',
+  [ROUTES.MULTI_IMAGE_ANALYSIS]: 'nav.multiImageAnalysis',
+  [ROUTES.WEATHER_PREDICTION]: 'nav.weatherPrediction',
+  [ROUTES.HISTORY]: 'nav.history',
+  [ROUTES.PROFILE]: 'nav.profile',
 };
 
 const DashboardLayout = () => {
@@ -24,6 +25,7 @@ const DashboardLayout = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { logout } = useAuth();
+  const { t } = useLanguage();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
@@ -59,13 +61,14 @@ const DashboardLayout = () => {
     refreshHealth();
   }, [refreshHealth]);
 
-  const currentTitle = PAGE_TITLES[location.pathname] || 'KisanVision AI';
+  const titleKey = PAGE_TITLE_KEYS[location.pathname];
+  const currentTitle = titleKey ? t(titleKey) : t('common.appName');
   const showBack = location.pathname !== ROUTES.HOME;
 
   const handleConfirmLogout = async () => {
     setLogoutModalOpen(false);
     await logout();
-    showToast('Logged out successfully.', 'success');
+    showToast(t('nav.logoutSuccess'), 'success');
     navigate(ROUTES.LOGIN, { replace: true });
   };
 
@@ -100,10 +103,10 @@ const DashboardLayout = () => {
 
       <ConfirmModal
         isOpen={logoutModalOpen}
-        title="Confirm Logout"
-        message="Are you sure you want to log out of your KisanVision AI session?"
-        confirmLabel="Logout"
-        cancelLabel="Cancel"
+        title={t('nav.logoutConfirmTitle')}
+        message={t('nav.logoutConfirmMessage')}
+        confirmLabel={t('nav.logout')}
+        cancelLabel={t('common.cancel')}
         confirmVariant="danger"
         onConfirm={handleConfirmLogout}
         onCancel={() => setLogoutModalOpen(false)}

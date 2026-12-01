@@ -12,8 +12,10 @@ import {
   FiUserPlus,
 } from 'react-icons/fi';
 import Button from '../components/common/Button';
+import LanguageSelector from '../components/common/LanguageSelector';
 import SupportedCropsBar from '../components/common/SupportedCropsBar';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import { ROUTES } from '../utils/constants';
 
@@ -23,6 +25,7 @@ const RegisterPage = () => {
   const navigate = useNavigate();
   const { register } = useAuth();
   const { showToast } = useToast();
+  const { language, t } = useLanguage();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -41,27 +44,27 @@ const RegisterPage = () => {
     const normalizedEmail = email.trim().toLowerCase();
 
     if (!trimmedName || !normalizedEmail || !password || !confirmPassword) {
-      setError('All fields are required.');
+      setError(t('auth.allFieldsRequired'));
       return;
     }
 
     if (trimmedName.length < 2) {
-      setError('Name must be at least 2 characters.');
+      setError(t('auth.nameTooShort'));
       return;
     }
 
     if (!EMAIL_REGEX.test(normalizedEmail)) {
-      setError('Please enter a valid email address.');
+      setError(t('auth.invalidEmailError'));
       return;
     }
 
     if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+      setError(t('auth.passwordTooShort'));
       return;
     }
 
     if (password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError(t('auth.passwordsMismatch'));
       return;
     }
 
@@ -71,11 +74,12 @@ const RegisterPage = () => {
         name: trimmedName,
         email: normalizedEmail,
         password,
+        preferredLanguage: language,
       });
-      showToast('Account created successfully.', 'success');
+      showToast(t('auth.registerSuccess'), 'success');
       navigate(ROUTES.HOME, { replace: true });
     } catch (err) {
-      setError(err.message || 'Unable to create account. Please try again.');
+      setError(err.message || t('auth.registerFailedError'));
     } finally {
       setSubmitting(false);
     }
@@ -89,38 +93,47 @@ const RegisterPage = () => {
             <FiFeather size={20} />
           </span>
           <div>
-            <div className="kv-auth-brand-title">KisanVision AI</div>
-            <div className="kv-auth-brand-sub">Agentic AI for Agriculture</div>
+            <div className="kv-auth-brand-title">{t('common.appName')}</div>
+            <div className="kv-auth-brand-sub">{t('common.agenticTagline')}</div>
           </div>
         </div>
 
         <div className="kv-auth-hero-copy">
-          <h1>Create Your KisanVision AI Account</h1>
-          <p>
-            Start managing crop health inspections, botanical identifications, and weather-aware
-            recommendations in one secure agricultural platform.
-          </p>
+          <h1>{t('auth.registerHeroTitle')}</h1>
+          <p>{t('auth.registerHeroDesc')}</p>
 
           <div className="kv-auth-highlights">
             <div className="kv-auth-highlight-item">
               <FiCheckCircle size={16} />
-              <span>Encrypted credentials and secure JWT session protection</span>
+              <span>{t('auth.registerHighlight1')}</span>
             </div>
             <div className="kv-auth-highlight-item">
               <FiCheckCircle size={16} />
-              <span>Personal workspace isolated to your account</span>
+              <span>{t('auth.registerHighlight2')}</span>
             </div>
           </div>
         </div>
 
-        <SupportedCropsBar label="Supported Crops" />
+        <SupportedCropsBar label={t('common.supportedCrops')} />
       </section>
 
       <section className="kv-auth-panel">
         <div className="kv-auth-card">
-          <div className="kv-auth-card-header">
-            <h2>Create Account</h2>
-            <p>Register to access KisanVision AI</p>
+          <div
+            className="kv-auth-card-header"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <h2>{t('auth.createAccountTitle')}</h2>
+              <p>{t('auth.createAccountSub')}</p>
+            </div>
+            <LanguageSelector compact />
           </div>
 
           {error && (
@@ -133,7 +146,7 @@ const RegisterPage = () => {
           <form onSubmit={handleSubmit} className="kv-form" noValidate>
             <div className="kv-form-field">
               <label htmlFor="register-name" className="kv-form-label">
-                Full Name
+                {t('auth.fullNameLabel')}
               </label>
               <div className="kv-input-icon-wrap">
                 <FiUser size={16} className="kv-input-icon" />
@@ -142,7 +155,7 @@ const RegisterPage = () => {
                   type="text"
                   autoComplete="name"
                   className="kv-input kv-input-with-icon"
-                  placeholder="Your full name"
+                  placeholder={t('auth.fullNamePlaceholder')}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   disabled={submitting}
@@ -152,7 +165,7 @@ const RegisterPage = () => {
 
             <div className="kv-form-field">
               <label htmlFor="register-email" className="kv-form-label">
-                Email Address
+                {t('auth.emailLabel')}
               </label>
               <div className="kv-input-icon-wrap">
                 <FiMail size={16} className="kv-input-icon" />
@@ -161,7 +174,7 @@ const RegisterPage = () => {
                   type="email"
                   autoComplete="email"
                   className="kv-input kv-input-with-icon"
-                  placeholder="farmer@example.com"
+                  placeholder={t('auth.emailPlaceholder')}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={submitting}
@@ -171,7 +184,7 @@ const RegisterPage = () => {
 
             <div className="kv-form-field">
               <label htmlFor="register-password" className="kv-form-label">
-                Password
+                {t('auth.passwordLabel')}
               </label>
               <div className="kv-password-wrap kv-input-icon-wrap">
                 <FiLock size={16} className="kv-input-icon" />
@@ -180,7 +193,7 @@ const RegisterPage = () => {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   className="kv-input kv-input-with-icon kv-input-with-toggle"
-                  placeholder="Minimum 6 characters"
+                  placeholder={t('auth.newPasswordPlaceholder')}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={submitting}
@@ -189,7 +202,7 @@ const RegisterPage = () => {
                   type="button"
                   className="kv-password-toggle"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                 >
                   {showPassword ? <FiEyeOff size={16} /> : <FiEye size={16} />}
                 </button>
@@ -198,7 +211,7 @@ const RegisterPage = () => {
 
             <div className="kv-form-field">
               <label htmlFor="register-confirm-password" className="kv-form-label">
-                Confirm Password
+                {t('auth.confirmPasswordLabel')}
               </label>
               <div className="kv-password-wrap kv-input-icon-wrap">
                 <FiLock size={16} className="kv-input-icon" />
@@ -207,7 +220,7 @@ const RegisterPage = () => {
                   type={showConfirmPassword ? 'text' : 'password'}
                   autoComplete="new-password"
                   className="kv-input kv-input-with-icon kv-input-with-toggle"
-                  placeholder="Re-enter your password"
+                  placeholder={t('auth.confirmPasswordPlaceholder')}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   disabled={submitting}
@@ -216,7 +229,9 @@ const RegisterPage = () => {
                   type="button"
                   className="kv-password-toggle"
                   onClick={() => setShowConfirmPassword((prev) => !prev)}
-                  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  aria-label={
+                    showConfirmPassword ? t('auth.hidePassword') : t('auth.showPassword')
+                  }
                 >
                   {showConfirmPassword ? <FiEyeOff size={16} /> : <FiEye size={16} />}
                 </button>
@@ -230,14 +245,14 @@ const RegisterPage = () => {
               icon={FiUserPlus}
               loading={submitting}
             >
-              Create Account
+              {t('auth.registerBtn')}
             </Button>
           </form>
 
           <p className="kv-auth-footer">
-            Already have an account?{' '}
+            {t('auth.haveAccount')}{' '}
             <Link to={ROUTES.LOGIN} className="kv-auth-link">
-              Sign in
+              {t('auth.signInLink')}
             </Link>
           </p>
         </div>

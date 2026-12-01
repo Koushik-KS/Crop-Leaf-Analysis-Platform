@@ -1,4 +1,4 @@
-import api from './api';
+import api, { getStoredLanguage } from './api';
 
 export const searchWeatherLocations = async (query, limit = 5) => {
   const response = await api.get('/weather/locations', {
@@ -26,15 +26,19 @@ export const fetchWeatherForecast = async (params) => {
 
 export const fetchWeatherIntelligence = async (params) => {
   const response = await api.get('/weather/intelligence', {
-    params,
+    params: { ...params, lang: getStoredLanguage() },
     timeout: 20000,
   });
   return response.data;
 };
 
 export const generateWeatherRecommendations = async (payload) => {
-  const response = await api.post('/weather/recommendations', payload, {
-    timeout: 20000,
-  });
+  const response = await api.post(
+    '/weather/recommendations',
+    { ...payload, language: getStoredLanguage() },
+    {
+      timeout: 20000,
+    }
+  );
   return response.data;
 };

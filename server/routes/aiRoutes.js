@@ -9,6 +9,7 @@ import {
   getPlantIdentificationById,
   getPlantIdentifications,
   identifyPlant,
+  runContextualChat,
   validateCrop,
 } from '../controllers/aiController.js';
 import { protect } from '../middleware/authMiddleware.js';
@@ -66,5 +67,7 @@ router.post(
 
 router.get('/multi-image-analysis', protect, getMultiImageAnalyses);
 router.get('/multi-image-analysis/:id', protect, getMultiImageAnalysisById);
+
+router.post('/chat', protect, aiRateLimiter, runContextualChat);
 
 export default router;

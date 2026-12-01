@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   FiAlertCircle,
   FiAlertTriangle,
@@ -25,6 +25,7 @@ import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
 import Card from '../components/common/Card';
 import EmptyState from '../components/common/EmptyState';
+import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
 import {
   fetchWeatherIntelligence,
@@ -32,30 +33,30 @@ import {
 } from '../services/weatherService';
 import { SUPPORTED_CROPS } from '../utils/constants';
 
-const formatMetric = (value, unit = '') => {
+const formatMetric = (value, unit = '', unavailable = 'Unavailable') => {
   if (value === null || value === undefined || Number.isNaN(value)) {
-    return 'Unavailable';
+    return unavailable;
   }
   return `${value}${unit ? ` ${unit}` : ''}`;
 };
 
-const formatDateShort = (dateStr) => {
-  if (!dateStr) return { weekday: 'Day', label: 'Unavailable' };
+const formatDateShort = (dateStr, locale = 'en-IN', unavailable = 'Unavailable') => {
+  if (!dateStr) return { weekday: 'Day', label: unavailable };
   const parsed = new Date(`${dateStr}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) {
     return { weekday: 'Day', label: dateStr };
   }
   return {
-    weekday: parsed.toLocaleDateString('en-IN', { weekday: 'short' }),
-    label: parsed.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+    weekday: parsed.toLocaleDateString(locale, { weekday: 'short' }),
+    label: parsed.toLocaleDateString(locale, { day: 'numeric', month: 'short' }),
   };
 };
 
-const formatTimestamp = (value) => {
-  if (!value) return 'Unavailable';
+const formatTimestamp = (value, locale = 'en-IN', unavailable = 'Unavailable') => {
+  if (!value) return unavailable;
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString('en-IN', {
+  return parsed.toLocaleString(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   });
@@ -89,6 +90,7 @@ const getRiskAlertStyle = (level) => {
 
 const WeatherPredictionPage = () => {
   const { showToast } = useToast();
+  const { language, locale, t, tCrop, tStatus } = useLanguage();
 
   const [locationQuery, setLocationQuery] = useState('');
   const [matchingLocations, setMatchingLocations] = useState([]);
@@ -119,12 +121,20 @@ const WeatherPredictionPage = () => {
         showToast(toastTitle, 'success');
       }
     } catch (err) {
-      setWeatherError(err.message || 'Unable to retrieve live weather data.');
-      showToast(err.message || 'Weather lookup failed.', 'error');
+      setWeatherError(err.message || t('weather.fetchFailedToast'));
+      showToast(err.message || t('weather.fetchFailedToast'), 'error');
     } finally {
       setLoadingWeather(false);
     }
   };
+
+  // Re-evaluate deterministic crop suitability insights in the new language automatically when toggled
+  useEffect(() => {
+    if (lastRequestParams) {
+      loadIntelligenceForParams(lastRequestParams);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [language]);
 
   const handleSelectMatchedLocation = async (loc) => {
     setSelectedLocation(loc);
@@ -138,7 +148,7 @@ const WeatherPredictionPage = () => {
         country: loc.country || undefined,
         displayName: loc.displayName,
       },
-      `Weather loaded for ${loc.displayName}`
+      loc.displayName
     );
   };
 
@@ -146,7 +156,7 @@ const WeatherPredictionPage = () => {
     e.preventDefault();
     const cleaned = locationQuery.trim();
     if (cleaned.length < 2) {
-      setLocationError('Please enter at least 2 characters (city, town, or district).');
+      setLocationError(t('weather.searchRequiredError'));
       return;
     }
 
@@ -162,9 +172,7 @@ const WeatherPredictionPage = () => {
       if (matches.length === 0) {
         setWeatherBundle(null);
         setSelectedLocation(null);
-        setLocationError(
-          `No matching locations found for "${cleaned}". Check spelling or try a nearby town/district.`
-        );
+        setLocationError(t('weather.noMatchesError', { q: cleaned }));
         return;
       }
 
@@ -180,13 +188,11 @@ const WeatherPredictionPage = () => {
           country: topMatch.country || undefined,
           displayName: topMatch.displayName,
         },
-        matches.length === 1
-          ? `Weather loaded for ${topMatch.displayName}`
-          : `Showing ${topMatch.displayName} (${matches.length} matching locations found)`
+        topMatch.displayName
       );
     } catch (err) {
-      setLocationError(err.message || 'Location search failed. Please retry.');
-      showToast(err.message || 'Location search failed.', 'error');
+      setLocationError(err.message || t('weather.fetchFailedToast'));
+      showToast(err.message || t('weather.fetchFailedToast'), 'error');
     } finally {
       setSearchingLocations(false);
     }
@@ -197,7 +203,7 @@ const WeatherPredictionPage = () => {
     setWeatherError('');
 
     if (!navigator.geolocation) {
-      setLocationError('Browser geolocation is not supported on this device. Use manual search instead.');
+      setLocationError(t('weather.geoUnsupported'));
       return;
     }
 
@@ -211,25 +217,19 @@ const WeatherPredictionPage = () => {
 
         await loadIntelligenceForParams(
           { lat, lon },
-          `Live weather retrieved for your GPS location (${lat}, ${lon})`
+          `${lat}, ${lon}`
         );
       },
       (err) => {
         setLocatingGps(false);
         if (err.code === err.PERMISSION_DENIED) {
-          setLocationError(
-            'Location permission was denied. You can search your city or district manually instead.'
-          );
+          setLocationError(t('weather.geoDenied'));
         } else if (err.code === err.POSITION_UNAVAILABLE) {
-          setLocationError(
-            'GPS position is currently unavailable on this device. Please use manual search.'
-          );
+          setLocationError(t('weather.geoUnavailable'));
         } else if (err.code === err.TIMEOUT) {
-          setLocationError(
-            'Location request timed out. Please retry GPS lookup or search manually.'
-          );
+          setLocationError(t('weather.geoTimeout'));
         } else {
-          setLocationError('Unable to retrieve your current location. Try manual search.');
+          setLocationError(t('weather.geoUnavailable'));
         }
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
@@ -238,7 +238,7 @@ const WeatherPredictionPage = () => {
 
   const handleRetry = () => {
     if (lastRequestParams) {
-      loadIntelligenceForParams(lastRequestParams, 'Weather data refreshed.');
+      loadIntelligenceForParams(lastRequestParams);
     }
   };
 
@@ -254,8 +254,8 @@ const WeatherPredictionPage = () => {
   return (
     <div className="kv-page-stack">
       <Card
-        title="Location & Weather Input"
-        subtitle="Use browser GPS (explicit permission) or search manually for live meteorological data and 5-day crop intelligence."
+        title={t('weather.inputTitle')}
+        subtitle={t('weather.inputSub')}
         icon={FiMapPin}
       >
         <form onSubmit={handleManualSearch} className="kv-weather-controls">
@@ -264,10 +264,10 @@ const WeatherPredictionPage = () => {
             <input
               type="text"
               className="kv-input kv-input-with-icon"
-              placeholder="Enter city, town, or district (e.g., Madikeri, Chikmagalur, Wayanad)"
+              placeholder={t('weather.searchPlaceholder')}
               value={locationQuery}
               onChange={(e) => setLocationQuery(e.target.value)}
-              aria-label="Search location"
+              aria-label={t('weather.inputTitle')}
             />
           </div>
           <Button
@@ -276,7 +276,7 @@ const WeatherPredictionPage = () => {
             icon={FiSearch}
             loading={searchingLocations || (loadingWeather && !locatingGps)}
           >
-            Get Weather Data
+            {t('weather.getWeatherBtn')}
           </Button>
           <Button
             type="button"
@@ -285,14 +285,14 @@ const WeatherPredictionPage = () => {
             loading={locatingGps}
             onClick={handleUseMyLocation}
           >
-            Use My Location
+            {t('weather.useLocationBtn')}
           </Button>
         </form>
 
         {matchingLocations.length > 1 && (
           <div className="kv-weather-matches">
             <span className="kv-weather-matches-label">
-              Matching locations ({matchingLocations.length}):
+              {t('weather.matchingLocations', { count: matchingLocations.length })}
             </span>
             <div className="kv-weather-match-chips">
               {matchingLocations.map((loc) => {
@@ -327,10 +327,14 @@ const WeatherPredictionPage = () => {
             </Badge>
             {activeLocation.elevationMeters !== null &&
               activeLocation.elevationMeters !== undefined && (
-                <Badge variant="neutral">Elevation: {activeLocation.elevationMeters} m</Badge>
+                <Badge variant="neutral">
+                  {t('weather.elevation', { val: activeLocation.elevationMeters })}
+                </Badge>
               )}
             {weatherBundle?.provider && (
-              <Badge variant="neutral">Source: {weatherBundle.provider}</Badge>
+              <Badge variant="neutral">
+                {t('weather.source', { val: weatherBundle.provider })}
+              </Badge>
             )}
           </div>
         )}
@@ -361,7 +365,7 @@ const WeatherPredictionPage = () => {
                 onClick={handleRetry}
                 loading={loadingWeather}
               >
-                Retry
+                {t('common.retry')}
               </Button>
             )}
           </div>
@@ -373,8 +377,7 @@ const WeatherPredictionPage = () => {
           <div className="kv-weather-loading">
             <FiLoader size={24} className="kv-spin" color="var(--kv-primary)" />
             <div>
-              <strong>Fetching real-time weather & running Weather Intelligence Agent...</strong>
-              <p>Retrieving live conditions, 5-day forecast, and agronomic suitability scores.</p>
+              <strong>{t('weather.fetchingLabel')}</strong>
             </div>
           </div>
         </Card>
@@ -382,8 +385,8 @@ const WeatherPredictionPage = () => {
 
       <div className="kv-grid-2">
         <Card
-          title="Current Weather"
-          subtitle="Live temperature, humidity, wind, rainfall, and pressure from the weather provider."
+          title={t('weather.currentTitle')}
+          subtitle={t('weather.forecastSub')}
           icon={FiSun}
           action={
             weatherBundle?.fetchedAt ? (
@@ -395,7 +398,7 @@ const WeatherPredictionPage = () => {
                 onClick={handleRetry}
                 loading={loadingWeather}
               >
-                Refresh
+                {t('common.refresh')}
               </Button>
             ) : null
           }
@@ -403,8 +406,8 @@ const WeatherPredictionPage = () => {
           {!current ? (
             <EmptyState
               icon={FiCloudRain}
-              title="No Weather Data Loaded"
-              description="Search a city/district or click Use My Location to fetch live meteorological conditions."
+              title={t('weather.emptyTitle')}
+              description={t('weather.emptyDesc')}
             />
           ) : (
             <div className="kv-weather-current-wrap">
@@ -415,71 +418,69 @@ const WeatherPredictionPage = () => {
                   </span>
                   <div>
                     <div className="kv-weather-main-temp">
-                      {formatMetric(current.temperatureC, '°C')}
+                      {formatMetric(current.temperatureC, '°C', t('common.unavailable'))}
                     </div>
                     <div className="kv-weather-cond-label">
-                      {current.condition || 'Current Observation'}
+                      {current.condition || t('weather.currentTitle')}
                       {current.description ? ` — ${current.description}` : ''}
                     </div>
                   </div>
                 </div>
                 <div className="kv-weather-obs-time">
-                  Observed: {formatTimestamp(current.observedAt || weatherBundle?.fetchedAt)}
+                  {t('weather.updatedPrefix', {
+                    val: formatTimestamp(
+                      current.observedAt || weatherBundle?.fetchedAt,
+                      locale,
+                      t('common.unavailable')
+                    ),
+                  })}
                 </div>
               </div>
 
               <div className="kv-weather-metrics-grid">
                 <div className="kv-weather-metric-tile">
                   <span className="kv-weather-metric-label">
-                    <FiThermometer size={14} /> Feels Like
+                    <FiThermometer size={14} /> {t('weather.feelsLike', { val: '' }).trim()}
                   </span>
                   <strong className="kv-weather-metric-val">
-                    {formatMetric(current.feelsLikeC, '°C')}
+                    {formatMetric(current.feelsLikeC, '°C', t('common.unavailable'))}
                   </strong>
                 </div>
 
                 <div className="kv-weather-metric-tile">
                   <span className="kv-weather-metric-label">
-                    <FiDroplet size={14} /> Humidity
+                    <FiDroplet size={14} /> {t('weather.humidityLabel')}
                   </span>
                   <strong className="kv-weather-metric-val">
-                    {formatMetric(current.humidityPercent, '%')}
+                    {formatMetric(current.humidityPercent, '%', t('common.unavailable'))}
                   </strong>
                 </div>
 
                 <div className="kv-weather-metric-tile">
                   <span className="kv-weather-metric-label">
-                    <FiWind size={14} /> Wind Speed
+                    <FiWind size={14} /> {t('weather.windSpeedLabel')}
                   </span>
                   <strong className="kv-weather-metric-val">
-                    {formatMetric(current.windSpeedKmh, 'km/h')}
+                    {formatMetric(current.windSpeedKmh, 'km/h', t('common.unavailable'))}
                   </strong>
                 </div>
 
                 <div className="kv-weather-metric-tile">
                   <span className="kv-weather-metric-label">
-                    <FiCloudRain size={14} /> Current Rain
+                    <FiCloudRain size={14} /> {t('weather.precipitationLabel')}
                   </span>
                   <strong className="kv-weather-metric-val">
-                    {formatMetric(current.rainfallMm, 'mm')}
+                    {formatMetric(current.rainfallMm, 'mm', t('common.unavailable'))}
                   </strong>
                 </div>
 
                 <div className="kv-weather-metric-tile">
                   <span className="kv-weather-metric-label">
-                    <FiCompass size={14} /> Pressure
+                    <FiCompass size={14} /> {t('weather.pressureCloudLabel')}
                   </span>
                   <strong className="kv-weather-metric-val">
-                    {formatMetric(current.pressureHpa, 'hPa')}
-                  </strong>
-                </div>
-
-                <div className="kv-weather-metric-tile">
-                  <span className="kv-weather-metric-label">
-                    <FiCloud size={14} /> Cloud Cover
-                  </span>
-                  <strong className="kv-weather-metric-val">
-                    {formatMetric(current.cloudCoverPercent, '%')}
+                    {formatMetric(current.pressureHpa, 'hPa', t('common.unavailable'))} /{' '}
+                    {formatMetric(current.cloudCoverPercent, '%', t('common.unavailable'))}
                   </strong>
                 </div>
               </div>
@@ -488,20 +489,20 @@ const WeatherPredictionPage = () => {
         </Card>
 
         <Card
-          title="5-Day Weather Forecast"
-          subtitle="Daily temperature range, weather condition, rain probability, and expected rainfall."
+          title={t('weather.forecastTitle')}
+          subtitle={t('weather.forecastSub')}
           icon={FiCalendar}
         >
           {forecast.length === 0 ? (
             <EmptyState
               icon={FiCalendar}
-              title="Forecast Unavailable Until Location Lookup"
-              description="Real 5-day daily forecast data will populate here once a valid location is selected."
+              title={t('weather.emptyTitle')}
+              description={t('weather.emptyDesc')}
             />
           ) : (
             <div className="kv-forecast-list">
               {forecast.map((day) => {
-                const { weekday, label } = formatDateShort(day.date);
+                const { weekday, label } = formatDateShort(day.date, locale, t('common.unavailable'));
                 const DayIcon = getWeatherConditionIcon(day.condition);
                 return (
                   <div key={day.date} className="kv-forecast-row">
@@ -512,31 +513,30 @@ const WeatherPredictionPage = () => {
 
                     <div className="kv-forecast-cond">
                       <DayIcon size={18} color="var(--kv-primary)" />
-                      <span>{day.condition || 'Forecast'}</span>
+                      <span>{day.condition || t('weather.forecastTitle')}</span>
                     </div>
 
                     <div className="kv-forecast-rain">
                       <span>
-                        Rain:{' '}
                         {day.rainProbabilityPercent !== null &&
                         day.rainProbabilityPercent !== undefined
-                          ? `${day.rainProbabilityPercent}%`
-                          : 'N/A'}
+                          ? t('weather.chanceUnit', { val: day.rainProbabilityPercent })
+                          : t('common.unavailable')}
                       </span>
                       <span className="kv-forecast-rain-mm">
                         {day.rainfallMm !== null && day.rainfallMm !== undefined
-                          ? `${day.rainfallMm} mm`
-                          : 'Rainfall N/A'}
+                          ? t('weather.rainUnit', { val: day.rainfallMm })
+                          : t('common.unavailable')}
                       </span>
                     </div>
 
                     <div className="kv-forecast-temps">
                       <span className="kv-temp-max">
-                        {formatMetric(day.tempMaxC, '°C')}
+                        {formatMetric(day.tempMaxC, '°C', t('common.unavailable'))}
                       </span>
                       <span className="kv-temp-sep">/</span>
                       <span className="kv-temp-min">
-                        {formatMetric(day.tempMinC, '°C')}
+                        {formatMetric(day.tempMinC, '°C', t('common.unavailable'))}
                       </span>
                     </div>
                   </div>
@@ -548,15 +548,15 @@ const WeatherPredictionPage = () => {
       </div>
 
       <Card
-        title="Soil & Water Weather Insights"
-        subtitle="Moisture, drainage, pest-weather risk, and fieldwork guidance derived strictly from retrieved weather."
+        title={t('weather.insightsTitle')}
+        subtitle={t('weather.insightsSub')}
         icon={FiDroplet}
       >
         {!weatherInsights ? (
           <EmptyState
             icon={FiDroplet}
-            title="Awaiting Weather-Based Insights"
-            description="Rainfall impact, drainage precautions, irrigation considerations, and risk alerts will appear once weather data is loaded."
+            title={t('weather.emptyTitle')}
+            description={t('weather.emptyDesc')}
           />
         ) : (
           <div className="kv-page-stack" style={{ gap: 14 }}>
@@ -570,28 +570,28 @@ const WeatherPredictionPage = () => {
             <div className="kv-grid-2">
               <div className="kv-weather-insight-box">
                 <h4>
-                  <FiDroplet size={15} color="var(--kv-primary)" /> Weather-Derived Moisture Estimate
+                  <FiDroplet size={15} color="var(--kv-primary)" /> {t('weather.moistureSoilLabel')}
                 </h4>
                 <p>{weatherInsights.moistureAndSoilSummary}</p>
               </div>
 
               <div className="kv-weather-insight-box">
                 <h4>
-                  <FiCloudRain size={15} color="var(--kv-primary)" /> Drainage & Irrigation Outlook
+                  <FiCloudRain size={15} color="var(--kv-primary)" /> {t('weather.drainageIrrigationLabel')}
                 </h4>
                 <p>{weatherInsights.drainageAndIrrigationOutlook}</p>
               </div>
 
               <div className="kv-weather-insight-box">
                 <h4>
-                  <FiShield size={15} color="var(--kv-primary)" /> Pest & Disease Weather Risk
+                  <FiShield size={15} color="var(--kv-primary)" /> {t('weather.pestDiseaseRiskLabel')}
                 </h4>
                 <p>{weatherInsights.pestAndDiseaseWeatherRisk}</p>
               </div>
 
               <div className="kv-weather-insight-box">
                 <h4>
-                  <FiCalendar size={15} color="var(--kv-primary)" /> Fieldwork & Spraying Advisory
+                  <FiCalendar size={15} color="var(--kv-primary)" /> {t('weather.fieldworkWindowLabel')}
                 </h4>
                 <p>{weatherInsights.fieldworkAdvisory}</p>
               </div>
@@ -607,7 +607,7 @@ const WeatherPredictionPage = () => {
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           <strong>{alert.title}</strong>
-                          <Badge variant={style.badgeVariant}>{alert.level.toUpperCase()}</Badge>
+                          <Badge variant={style.badgeVariant}>{tStatus(alert.level)}</Badge>
                         </div>
                         <p style={{ marginTop: 3 }}>{alert.detail}</p>
                       </div>
@@ -621,10 +621,10 @@ const WeatherPredictionPage = () => {
       </Card>
 
       <Card
-        title="Weather-Based Crop Recommendations"
-        subtitle="Transparent weather suitability across only KisanVision AI's 5 supported crops."
+        title={t('weather.suitabilityTitle')}
+        subtitle={t('weather.suitabilitySub')}
         icon={FiCheckCircle}
-        action={<Badge variant="info">{SUPPORTED_CROPS.length} Supported Crops Only</Badge>}
+        action={<Badge variant="info">{t('common.supportedCrops')}: {SUPPORTED_CROPS.length}</Badge>}
       >
         {cropRecommendations.length === 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -641,8 +641,8 @@ const WeatherPredictionPage = () => {
                   backgroundColor: 'var(--kv-surface-subtle)',
                 }}
               >
-                <span style={{ fontWeight: 600, fontSize: 14 }}>{crop}</span>
-                <Badge variant="neutral">Awaiting Weather Data</Badge>
+                <span style={{ fontWeight: 600, fontSize: 14 }}>{tCrop(crop)}</span>
+                <Badge variant="neutral">{t('weather.emptyTitle')}</Badge>
               </div>
             ))}
           </div>
@@ -654,16 +654,16 @@ const WeatherPredictionPage = () => {
                 <div key={rec.crop} className="kv-crop-rec-card">
                   <div className="kv-crop-rec-header">
                     <div>
-                      <h3 className="kv-crop-rec-title">{rec.crop}</h3>
+                      <h3 className="kv-crop-rec-title">{tCrop(rec.crop)}</h3>
                       <span className="kv-crop-rec-sci">{rec.scientificName}</span>
                     </div>
                     <div className="kv-crop-rec-score-wrap">
-                      <Badge variant={badgeVariant}>{rec.suitabilityCategory}</Badge>
+                      <Badge variant={badgeVariant}>{tStatus(rec.suitabilityCategory)}</Badge>
                       <span className="kv-crop-rec-score">{rec.suitabilityScore} / 100</span>
                     </div>
                   </div>
 
-                  <div className="kv-score-bar-track" aria-label={`${rec.crop} suitability score`}>
+                  <div className="kv-score-bar-track" aria-label={`${tCrop(rec.crop)} ${t('weather.scoreLabel')}`}>
                     <div
                       className={`kv-score-bar-fill kv-score-${badgeVariant}`}
                       style={{ width: `${rec.suitabilityScore}%` }}
@@ -674,14 +674,13 @@ const WeatherPredictionPage = () => {
                     <div className="kv-alert kv-alert-warning" style={{ padding: '8px 10px', fontSize: 12 }}>
                       <FiInfo size={14} style={{ flexShrink: 0, marginTop: 1 }} />
                       <span>
-                        Unavailable provider metrics excluded from score:{' '}
-                        {rec.missingMetrics.join(', ')}
+                        {t('weather.missingMetrics', { list: rec.missingMetrics.join(', ') })}
                       </span>
                     </div>
                   )}
 
                   <div className="kv-crop-rec-section">
-                    <h5>Why This Score</h5>
+                    <h5>{t('weather.weatherDrivers')}</h5>
                     <ul>
                       {rec.reasons.map((reason, idx) => (
                         <li key={idx}>{reason}</li>
@@ -690,7 +689,7 @@ const WeatherPredictionPage = () => {
                   </div>
 
                   <div className="kv-crop-rec-section">
-                    <h5>Weather Risks</h5>
+                    <h5>{t('weather.weatherRisks')}</h5>
                     <ul>
                       {rec.weatherRisks.map((risk, idx) => (
                         <li key={idx}>{risk}</li>
@@ -699,7 +698,7 @@ const WeatherPredictionPage = () => {
                   </div>
 
                   <div className="kv-crop-rec-section">
-                    <h5>Actionable Guidance</h5>
+                    <h5>{t('weather.fieldRecommendations')}</h5>
                     <ul>
                       {rec.recommendations.map((tip, idx) => (
                         <li key={idx}>{tip}</li>
@@ -710,7 +709,7 @@ const WeatherPredictionPage = () => {
                   <div className="kv-crop-irrigation-note">
                     <FiDroplet size={14} style={{ flexShrink: 0, marginTop: 2 }} />
                     <span>
-                      <strong>Irrigation & Water:</strong> {rec.irrigationGuidance}
+                      <strong>{t('weather.irrigationGuidance')}:</strong> {rec.irrigationGuidance}
                     </span>
                   </div>
                 </div>
