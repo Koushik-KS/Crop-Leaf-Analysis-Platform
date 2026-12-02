@@ -1,3 +1,4 @@
+import AppError from '../utils/AppError.js';
 import { sanitizeProviderMessage } from '../services/ai/geminiService.js';
 import { sendError } from '../utils/apiResponse.js';
 
@@ -37,15 +38,28 @@ export const errorHandler = (err, req, res, _next) => {
     statusCode = 400;
     code = 'INVALID_ID';
     message = 'Invalid identifier format.';
-  } else if (statusCode === 500 && process.env.NODE_ENV === 'production') {
+  } else if (
+    statusCode === 500 &&
+    !(err instanceof AppError) &&
+    process.env.NODE_ENV === 'production'
+  ) {
     message = 'Internal server error';
   }
+
+  const safeDetails =
+    err instanceof AppError && err.meta?.details && typeof err.meta.details === 'object'
+      ? err.meta.details
+      : null;
 
   return sendError(res, {
     statusCode,
     message: sanitizeProviderMessage(message),
     error: {
       code,
+      ...(err instanceof AppError && err.errorCategory
+        ? { errorCategory: err.errorCategory }
+        : {}),
+      ...(safeDetails || {}),
     },
   });
 };

@@ -1,5 +1,6 @@
 import { SUPPORTED_CROPS } from '../../config/constants.js';
 import AppError from '../../utils/AppError.js';
+import { AI_META_SYMBOL } from './geminiService.js';
 import { runCropValidationAgent } from './agents/cropValidationAgent.js';
 import { runContextualChatAgent } from './agents/contextualChatAgent.js';
 import { runDiseaseDetectionAgent } from './agents/diseaseDetectionAgent.js';
@@ -25,6 +26,27 @@ const isValidationAccepted = (validation) =>
       validation.isSupportedCrop &&
       SUPPORTED_CROPS.includes(validation.crop)
   );
+
+const buildWorkflowAiMeta = (geminiConfig, ...stageOutputs) => {
+  const stages = stageOutputs
+    .map((item) => item?.[AI_META_SYMBOL])
+    .filter(Boolean);
+  const fallbackStage = stages.find((s) => s.fallbackUsed) || null;
+  const lastStage = stages[stages.length - 1] || null;
+  return {
+    keySource: lastStage?.keySource || geminiConfig?.keySource || 'SERVER_DEFAULT',
+    requestedModel: geminiConfig?.model || lastStage?.requestedModel || null,
+    modelUsed: fallbackStage?.modelUsed || lastStage?.modelUsed || geminiConfig?.model || null,
+    fallbackUsed: Boolean(fallbackStage),
+    stages: stages.map((s) => ({
+      stage: s.stage,
+      modelUsed: s.modelUsed,
+      fallbackUsed: Boolean(s.fallbackUsed),
+      attempts: s.attempts,
+      durationMs: s.durationMs,
+    })),
+  };
+};
 
 /**
  * Central AI Orchestrator:
@@ -89,6 +111,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
         validation,
         diseaseAnalysis: null,
         executedDiseaseAgent: false,
+        aiMeta: buildWorkflowAiMeta(geminiConfig, validation),
       };
     }
 
@@ -115,6 +138,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       validation,
       diseaseAnalysis,
       executedDiseaseAgent: true,
+      aiMeta: buildWorkflowAiMeta(geminiConfig, validation, diseaseAnalysis),
     };
   }
 
@@ -142,6 +166,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
         validation,
         plantIdentification: null,
         executedPlantAgent: false,
+        aiMeta: buildWorkflowAiMeta(geminiConfig, validation),
       };
     }
 
@@ -168,6 +193,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       validation,
       plantIdentification,
       executedPlantAgent: true,
+      aiMeta: buildWorkflowAiMeta(geminiConfig, validation, plantIdentification),
     };
   }
 

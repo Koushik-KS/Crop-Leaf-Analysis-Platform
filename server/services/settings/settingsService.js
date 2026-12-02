@@ -42,12 +42,15 @@ const resolveEffectiveModelForUser = (user) => {
 
 const formatSafeUserLlmSettings = (user) => {
   const hasCustomKey = Boolean(user?.llmSettings?.customGeminiKeyLast4);
+  const selectedModel = user?.llmSettings?.model || null;
   const effectiveModel = resolveEffectiveModelForUser(user);
+  const selectionAdjusted = Boolean(selectedModel && selectedModel !== effectiveModel);
 
   return {
     provider: user?.llmSettings?.provider || 'google-gemini',
-    selectedModel: user?.llmSettings?.model || null,
+    selectedModel,
     effectiveModel,
+    selectionAdjusted,
     activeKeySource: hasCustomKey ? 'USER_CUSTOM' : 'SERVER_DEFAULT',
     hasCustomKey,
     maskedCustomKey: hasCustomKey
@@ -73,12 +76,14 @@ export const resolveEffectiveGeminiConfigForUser = async (userId) => {
 
   const effectiveModel = resolveEffectiveModelForUser(user);
   const encryptedCustomKey = user?.llmSettings?.customGeminiKeyEncrypted;
+  const fallbackModel = env.geminiFallbackModel || null;
 
   if (encryptedCustomKey) {
     const decryptedKey = decryptApiKey(encryptedCustomKey);
     return {
       apiKey: decryptedKey,
       model: effectiveModel,
+      fallbackModel,
       keySource: 'USER_CUSTOM',
     };
   }
@@ -86,6 +91,7 @@ export const resolveEffectiveGeminiConfigForUser = async (userId) => {
   return {
     apiKey: env.geminiApiKey || '',
     model: effectiveModel,
+    fallbackModel,
     keySource: 'SERVER_DEFAULT',
   };
 };
@@ -131,9 +137,14 @@ export const getSystemAndUserSettings = async (
       providerLabel: 'Google Gemini',
       backendKeyConfigured: Boolean(env.geminiApiKey),
       backendDefaultModel: env.geminiModel || 'gemini-3.5-flash',
+      fallbackModel: env.geminiFallbackModel || null,
+      fallbackConfigured: Boolean(
+        env.geminiFallbackModel &&
+          getSupportedGeminiModels().some((m) => m.id === env.geminiFallbackModel)
+      ),
       supportedProviders: SUPPORTED_LLM_PROVIDERS,
       supportedModels: getSupportedGeminiModels(),
-      fallbackChain: [],
+      fallbackChain: env.geminiFallbackModel ? [env.geminiFallbackModel] : [],
       encryptionConfigured: encryptionStatus.configured,
       encryptionMode: encryptionStatus.mode,
       encryptionMethod: encryptionStatus.method,
@@ -281,12 +292,16 @@ export const testActiveGeminiKey = async (userId, { apiKey, model } = {}) => {
   const result = await testGeminiConnection({
     apiKey: keyToTest,
     model: effectiveModel,
+    keySource: testedSource,
   });
 
   return {
     tested: true,
     connected: result.connected,
     generationVerified: Boolean(result.generationVerified),
+    structuredJsonVerified: Boolean(result.structuredJsonVerified),
+    visionVerified: Boolean(result.visionVerified),
+    keySource: testedSource,
     testedSource,
     testedSourceLabel:
       testedSource === 'ENTERED_KEY'
@@ -294,8 +309,12 @@ export const testActiveGeminiKey = async (userId, { apiKey, model } = {}) => {
         : testedSource === 'USER_CUSTOM'
           ? 'Saved Personal Custom Key'
           : 'Backend Default Key',
+    testedModel: result.testedModel || result.model,
     modelTested: result.model,
     latencyMs: result.latencyMs,
+    errorCode: null,
+    errorCategory: null,
+    message: result.message || 'Gemini generation verified successfully.',
     savedKeyUsed: testedSource === 'USER_CUSTOM',
     testedAt: new Date().toISOString(),
   };

@@ -38,6 +38,56 @@ const formatUptime = (seconds, unavailable = 'Unavailable') => {
   return `${hrs}h ${mins % 60}m`;
 };
 
+const resolveGeminiStatusPresentation = ({
+  t,
+  testingKey,
+  hasActiveKey,
+  testResult,
+  testErrorMeta,
+}) => {
+  if (testingKey) {
+    return { variant: 'neutral', label: t('settings.statusTesting'), icon: FiLoader };
+  }
+  if (testResult?.connected && testResult?.generationVerified) {
+    return {
+      variant: 'success',
+      label: `${t('settings.statusVerified')} (${testResult.latencyMs} ms)`,
+      icon: FiCheckCircle,
+    };
+  }
+  if (testErrorMeta) {
+    const code = testErrorMeta.code;
+    if (code === 'AI_UNAVAILABLE' || code === 'AI_PROVIDER_ERROR') {
+      return { variant: 'warning', label: t('settings.statusUnavailable'), icon: FiAlertTriangle };
+    }
+    if (
+      code === 'AI_AUTH_ERROR' ||
+      code === 'AI_PERMISSION_DENIED' ||
+      code === 'INVALID_API_KEY' ||
+      code === 'DECRYPTION_FAILED'
+    ) {
+      return { variant: 'danger', label: t('settings.statusInvalidKey'), icon: FiAlertCircle };
+    }
+    if (code === 'AI_MODEL_UNAVAILABLE' || code === 'UNSUPPORTED_MODEL') {
+      return { variant: 'danger', label: t('settings.statusModelUnavailable'), icon: FiAlertTriangle };
+    }
+    if (code === 'AI_RATE_LIMIT') {
+      return { variant: 'warning', label: t('settings.statusQuotaExceeded'), icon: FiAlertTriangle };
+    }
+    if (code === 'AI_TIMEOUT' || code === 'CLIENT_TIMEOUT') {
+      return { variant: 'warning', label: t('settings.statusTimedOut'), icon: FiAlertTriangle };
+    }
+    if (code === 'AI_NOT_CONFIGURED') {
+      return { variant: 'warning', label: t('settings.statusNotConfigured'), icon: FiAlertTriangle };
+    }
+    return { variant: 'danger', label: t('settings.offline'), icon: FiAlertCircle };
+  }
+  if (!hasActiveKey) {
+    return { variant: 'warning', label: t('settings.statusNotConfigured'), icon: FiAlertTriangle };
+  }
+  return { variant: 'neutral', label: t('settings.statusReadyToTest'), icon: FiCpu };
+};
+
 const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) => {
   const { showToast } = useToast();
   const { t } = useLanguage();
@@ -54,7 +104,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState(null);
-  const [testError, setTestError] = useState('');
+  const [testErrorMeta, setTestErrorMeta] = useState(null);
 
   const [saving, setSaving] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
@@ -82,7 +132,8 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       if (data?.userSettings) {
         setSelectedProvider(data.userSettings.provider || 'google-gemini');
         setSelectedModel(
-          data.userSettings.selectedModel ||
+          data.userSettings.effectiveModel ||
+            data.userSettings.selectedModel ||
             data.gemini?.backendDefaultModel ||
             'gemini-3.5-flash'
         );
@@ -100,7 +151,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       setCustomKeyInput('');
       setShowCustomKey(false);
       setTestResult(null);
-      setTestError('');
+      setTestErrorMeta(null);
       setSaveSuccessMsg('');
       setSaveError('');
       return undefined;
@@ -134,7 +185,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
     if (testingKey) return;
     setTestingKey(true);
     setTestResult(null);
-    setTestError('');
+    setTestErrorMeta(null);
     setSaveSuccessMsg('');
 
     try {
@@ -144,10 +195,15 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
         model: selectedModel || undefined,
       });
       setTestResult(res?.data || null);
-      showToast(res?.message || 'Gemini connection test succeeded.', 'success');
     } catch (err) {
-      const msg = err.message || 'Gemini connection test failed.';
-      setTestError(msg);
+      const errDetails = err.data?.error || {};
+      setTestErrorMeta({
+        message: err.message || 'Gemini connection test failed.',
+        code: err.code || errDetails.code || 'AI_SERVICE_ERROR',
+        errorCategory: errDetails.errorCategory || null,
+        testedModel: errDetails.testedModel || selectedModel,
+        keySource: errDetails.keySource || null,
+      });
     } finally {
       setTestingKey(false);
     }
@@ -176,17 +232,18 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       }
 
       const res = await updateSystemSettings(payload);
-      const updated = res?.data || settingsData;
+      const refreshedRes = await fetchSystemSettings({ refresh: true }).catch(() => res);
+      const updated = refreshedRes?.data || res?.data || settingsData;
       setSettingsData(updated);
-      if (updated?.userSettings?.selectedModel || updated?.gemini?.effectiveModel) {
+      if (updated?.userSettings?.effectiveModel || updated?.userSettings?.selectedModel) {
         setSelectedModel(
-          updated.userSettings?.selectedModel || updated.gemini?.effectiveModel
+          updated.userSettings?.effectiveModel || updated.userSettings?.selectedModel
         );
       }
       setCustomKeyInput('');
       setShowCustomKey(false);
       setTestResult(null);
-      setTestError('');
+      setTestErrorMeta(null);
       if (onRefreshHealth) {
         onRefreshHealth().catch(() => {});
       }
@@ -195,7 +252,6 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
         ? `Personal custom Gemini API key encrypted and saved (${updated?.userSettings?.maskedCustomKey || 'Active'}).`
         : `LLM model preference saved (${updated?.userSettings?.effectiveModel || selectedModel}).`;
       setSaveSuccessMsg(successText);
-      showToast(successText, 'success');
     } catch (err) {
       const msg = err.message || 'Unable to save settings.';
       setSaveError(msg);
@@ -212,15 +268,18 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
     try {
       const res = await removeCustomGeminiKey();
-      setSettingsData(res?.data || settingsData);
+      const refreshedRes = await fetchSystemSettings({ refresh: true }).catch(() => res);
+      setSettingsData(refreshedRes?.data || res?.data || settingsData);
       setCustomKeyInput('');
       setTestResult(null);
-      setTestError('');
+      setTestErrorMeta(null);
       setConfirmRemoveOpen(false);
       setSaveSuccessMsg('Personal custom key removed. Account reverted to backend default key.');
-      showToast('Custom Gemini key removed. Reverted to backend default key.', 'success');
+      if (onRefreshHealth) {
+        onRefreshHealth().catch(() => {});
+      }
     } catch (err) {
-      showToast(err.message || 'Failed to remove custom key.', 'error');
+      setSaveError(err.message || 'Failed to remove custom key.');
     } finally {
       setRemovingKey(false);
     }
@@ -249,6 +308,18 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       : cloud?.status === 'DISCONNECTED'
         ? { variant: 'danger', label: t('settings.offline') }
         : { variant: 'warning', label: t('settings.notConfigured') };
+
+  const hasActiveKeyConfigured = Boolean(
+    userSettings?.hasCustomKey || gemini?.backendKeyConfigured
+  );
+  const geminiStatusMeta = resolveGeminiStatusPresentation({
+    t,
+    testingKey,
+    hasActiveKey: hasActiveKeyConfigured || Boolean(customKeyInput.trim()),
+    testResult,
+    testErrorMeta,
+  });
+  const GeminiStatusIcon = geminiStatusMeta.icon;
 
   return (
     <>
@@ -406,13 +477,23 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     <div className="kv-settings-status-tile">
                       <span className="kv-settings-tile-label">{t('settings.activeKeySource')}</span>
                       <div className="kv-settings-tile-row">
-                        <Badge variant={gemini?.backendKeyConfigured ? 'info' : 'warning'}>
-                          {gemini?.backendKeyConfigured
-                            ? t('settings.configured')
-                            : t('settings.notConfigured')}
+                        <Badge
+                          variant={
+                            userSettings?.hasCustomKey
+                              ? 'success'
+                              : gemini?.backendKeyConfigured
+                                ? 'info'
+                                : 'warning'
+                          }
+                        >
+                          {userSettings?.hasCustomKey
+                            ? t('settings.personalKeyActive')
+                            : gemini?.backendKeyConfigured
+                              ? t('settings.defaultKeyActive')
+                              : t('settings.noKeyActive')}
                         </Badge>
                         <span className="kv-settings-tile-meta">
-                          {gemini?.backendDefaultModel}
+                          {userSettings?.effectiveModel}
                         </span>
                       </div>
                     </div>
@@ -420,24 +501,14 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     <div className="kv-settings-status-tile">
                       <span className="kv-settings-tile-label">{t('settings.healthCheck')}</span>
                       <div className="kv-settings-tile-row">
-                        {testingKey ? (
-                          <Badge variant="neutral">{t('settings.checking')}</Badge>
-                        ) : testResult?.connected ? (
-                          <Badge variant="success" icon={FiCheckCircle}>
-                            {t('settings.connected')} ({testResult.latencyMs} ms)
-                          </Badge>
-                        ) : testError ? (
-                          <Badge variant="danger" icon={FiAlertTriangle}>
-                            {t('settings.offline')}
-                          </Badge>
-                        ) : (
-                          <Badge variant="neutral">{t('settings.testKeyBtn')}</Badge>
+                        <Badge variant={geminiStatusMeta.variant} icon={GeminiStatusIcon}>
+                          {geminiStatusMeta.label}
+                        </Badge>
+                        {testResult?.testedModel && (
+                          <span className="kv-settings-tile-meta">
+                            {t('settings.testedModelLabel')}: {testResult.testedModel}
+                          </span>
                         )}
-                        <span className="kv-settings-tile-meta">
-                          {userSettings?.hasCustomKey
-                            ? t('settings.personalKeyActive')
-                            : t('settings.defaultKeyActive')}
-                        </span>
                       </div>
                     </div>
                   </div>
@@ -458,7 +529,13 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         id="llm-provider-select"
                         className="kv-select"
                         value={selectedProvider}
-                        onChange={(e) => setSelectedProvider(e.target.value)}
+                        onChange={(e) => {
+                          setSelectedProvider(e.target.value);
+                          setTestResult(null);
+                          setTestErrorMeta(null);
+                          setSaveError('');
+                          setSaveSuccessMsg('');
+                        }}
                         disabled={busy}
                       >
                         {(gemini?.supportedProviders || []).map((prov) => (
@@ -480,7 +557,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         onChange={(e) => {
                           setSelectedModel(e.target.value);
                           setTestResult(null);
-                          setTestError('');
+                          setTestErrorMeta(null);
                           setSaveError('');
                           setSaveSuccessMsg('');
                         }}
@@ -496,7 +573,12 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                   </div>
 
                   <p style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                    <strong>{userSettings?.effectiveModel}</strong>
+                    {t('settings.effectiveRuntimeLabel')}: <strong>{userSettings?.effectiveModel}</strong>
+                    {gemini?.fallbackModel && (
+                      <>
+                        {' '}• {t('settings.fallbackRuntimeLabel')}: <strong>{gemini.fallbackModel}</strong>
+                      </>
+                    )}
                   </p>
                 </div>
 
@@ -548,6 +630,8 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         value={customKeyInput}
                         onChange={(e) => {
                           setCustomKeyInput(e.target.value);
+                          setTestResult(null);
+                          setTestErrorMeta(null);
                           setSaveError('');
                           setSaveSuccessMsg('');
                         }}
@@ -572,15 +656,22 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     <div className="kv-alert kv-alert-info" role="status">
                       <FiCheckCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
                       <span>
-                        <strong>{testResult.testedSourceLabel}:</strong> <code>{testResult.modelTested}</code> ({testResult.latencyMs} ms).
+                        <strong>{testResult.testedSourceLabel}:</strong> <code>{testResult.testedModel || testResult.modelTested}</code> ({testResult.latencyMs} ms) —{' '}
+                        {t('settings.generationVerifiedLabel')}: {testResult.generationVerified ? 'Yes' : 'No'} •{' '}
+                        {t('settings.structuredJsonLabel')}: {testResult.structuredJsonVerified ? 'Yes' : 'No'} •{' '}
+                        {t('settings.visionProbeLabel')}: {testResult.visionVerified ? 'Yes' : 'No'}
                       </span>
                     </div>
                   )}
 
-                  {testError && (
+                  {testErrorMeta && (
                     <div className="kv-alert kv-alert-danger" role="alert">
                       <FiAlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-                      <span>{testError}</span>
+                      <span>
+                        {testErrorMeta.message}
+                        {testErrorMeta.testedModel ? ` (Model: ${testErrorMeta.testedModel}` : ''}
+                        {testErrorMeta.code ? ` • Code: ${testErrorMeta.code})` : testErrorMeta.testedModel ? ')' : ''}
+                      </span>
                     </div>
                   )}
 

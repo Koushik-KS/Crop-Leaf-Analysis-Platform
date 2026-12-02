@@ -35,7 +35,14 @@ cd KisanVision
 npm run install:all
 ```
 
-Configure environment variables using the `.env.example` files.
+Configure environment variables using the `.env.example` files (never commit your real `.env` files to Git):
+
+```bash
+cp server/.env.example server/.env
+cp frontend/.env.example frontend/.env
+```
+
+In `server/.env`, provide your own `MONGODB_URI`, strong random `JWT_SECRET`, `GEMINI_API_KEY`, and optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `SETTINGS_ENCRYPTION_KEY`, `CLOUDINARY_*`, and `WEATHER_API_KEY` values. If `.env` secrets were ever exposed publicly, rotate them immediately in MongoDB Atlas, Google AI Studio, and Cloudinary.
 
 ### Run the application
 

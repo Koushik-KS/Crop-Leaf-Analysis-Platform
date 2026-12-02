@@ -218,6 +218,8 @@ export const runContextualChatAgent = async ({
     contents,
     apiKey: geminiConfig.apiKey,
     model: geminiConfig.model,
+    fallbackModel: geminiConfig.fallbackModel,
+    keySource: geminiConfig.keySource,
     timeoutMs,
     stageName: 'Context AI Chat',
     abortSignal,

@@ -1,4 +1,4 @@
-import { generateStructuredVisionJSON } from '../geminiService.js';
+import { AI_META_SYMBOL, generateStructuredVisionJSON } from '../geminiService.js';
 import { normalizeLanguage } from '../languageUtils.js';
 import {
   buildCropValidationSystemInstruction,
@@ -31,10 +31,20 @@ export const runCropValidationAgent = async ({
     temperature: 0.1,
     apiKey: geminiConfig.apiKey,
     model: geminiConfig.model,
+    fallbackModel: geminiConfig.fallbackModel,
+    keySource: geminiConfig.keySource,
     timeoutMs,
     stageName: 'Crop Validation',
     abortSignal,
   });
 
-  return validateCropValidationResponse(rawResult, normalizedLang);
+  const validated = validateCropValidationResponse(rawResult, normalizedLang);
+  if (rawResult?.[AI_META_SYMBOL]) {
+    Object.defineProperty(validated, AI_META_SYMBOL, {
+      value: rawResult[AI_META_SYMBOL],
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return validated;
 };

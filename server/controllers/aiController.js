@@ -102,6 +102,7 @@ export const detectDisease = async (req, res, next) => {
           validation: result.validation,
           diseaseAnalysis: null,
           record: null,
+          aiMeta: result.aiMeta || null,
         },
       });
     }
@@ -151,6 +152,7 @@ export const detectDisease = async (req, res, next) => {
       data: {
         validation,
         diseaseAnalysis,
+        aiMeta: result.aiMeta || null,
         record: {
           id: savedRecord._id.toString(),
           imageUrl: savedRecord.imageUrl,
@@ -283,6 +285,7 @@ export const identifyPlant = async (req, res, next) => {
           validation: result.validation,
           plantIdentification: null,
           record: null,
+          aiMeta: result.aiMeta || null,
         },
       });
     }
@@ -335,6 +338,7 @@ export const identifyPlant = async (req, res, next) => {
       data: {
         validation,
         plantIdentification,
+        aiMeta: result.aiMeta || null,
         record: {
           id: savedRecord._id.toString(),
           imageUrl: savedRecord.imageUrl,

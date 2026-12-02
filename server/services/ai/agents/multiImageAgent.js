@@ -213,6 +213,7 @@ export const runMultiImageAgent = async ({
         err?.code === 'REQUEST_ABORTED' ||
         err?.code === 'AI_NOT_CONFIGURED' ||
         err?.code === 'AI_AUTH_ERROR' ||
+        err?.code === 'AI_PERMISSION_DENIED' ||
         err?.code === 'AI_MODEL_UNAVAILABLE'
       ) {
         throw err;

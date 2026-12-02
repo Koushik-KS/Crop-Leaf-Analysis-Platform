@@ -68,7 +68,16 @@ api.interceptors.response.use(
       requestUrl.includes('/auth/register') ||
       requestUrl.includes('/auth/password');
 
-    if (status === 401 && !isAuthCredentialEndpoint && onUnauthorizedCallback) {
+    const errorCode = error.response?.data?.error?.code;
+    const isAiProviderAuthError =
+      errorCode === 'AI_AUTH_ERROR' || errorCode === 'AI_PERMISSION_DENIED';
+
+    if (
+      status === 401 &&
+      !isAuthCredentialEndpoint &&
+      !isAiProviderAuthError &&
+      onUnauthorizedCallback
+    ) {
       onUnauthorizedCallback();
     }
 
