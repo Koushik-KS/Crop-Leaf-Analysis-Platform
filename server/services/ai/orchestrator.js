@@ -92,6 +92,14 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       };
     }
 
+    if (abortSignal?.aborted) {
+      throw new AppError(
+        'Client disconnected before Disease Detection Agent started.',
+        499,
+        'REQUEST_ABORTED'
+      );
+    }
+
     // Step 2: Execute Disease Detection Agent only for validated supported crops
     const diseaseAnalysis = await detectDisease({
       imageBuffer,
@@ -137,6 +145,14 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       };
     }
 
+    if (abortSignal?.aborted) {
+      throw new AppError(
+        'Client disconnected before Plant Identification Agent started.',
+        499,
+        'REQUEST_ABORTED'
+      );
+    }
+
     // Step 2: Execute Plant Identification Agent only for validated supported crops
     const plantIdentification = await identifyPlant({
       imageBuffer,
@@ -159,6 +175,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
     return runMultiImageAgent({
       items,
       language,
+      abortSignal,
       runSingleImageAnalysis: (singlePayload) =>
         orchestrateAIWorkflow(
           AI_TASKS.DISEASE_DETECTION,

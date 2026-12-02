@@ -162,7 +162,6 @@ const DiseaseDetectionPage = () => {
     } catch (err) {
       const msg = err.message || t('disease.analysisError');
       setApiError(msg);
-      showToast(msg, 'error');
     } finally {
       setAnalyzing(false);
     }

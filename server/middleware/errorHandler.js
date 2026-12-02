@@ -1,3 +1,4 @@
+import { sanitizeProviderMessage } from '../services/ai/geminiService.js';
 import { sendError } from '../utils/apiResponse.js';
 
 /**
@@ -15,7 +16,7 @@ export const notFoundHandler = (req, res) => {
  * Centralized Express error-handling middleware.
  */
 export const errorHandler = (err, req, res, _next) => {
-  let statusCode = err.statusCode || 500;
+  let statusCode = err.statusCode || err.status || 500;
   let message = err.message || 'An unexpected error occurred';
   let code = err.code || 'INTERNAL_ERROR';
 
@@ -42,7 +43,7 @@ export const errorHandler = (err, req, res, _next) => {
 
   return sendError(res, {
     statusCode,
-    message,
+    message: sanitizeProviderMessage(message),
     error: {
       code,
     },

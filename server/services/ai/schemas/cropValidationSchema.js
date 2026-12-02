@@ -1,5 +1,9 @@
 import { Type } from '@google/genai';
-import { SUPPORTED_CROPS, UNSUPPORTED_CROP_MESSAGE } from '../../../config/constants.js';
+import {
+  SUPPORTED_CROPS,
+  UNSUPPORTED_CROP_MESSAGE,
+  normalizeSupportedCrop,
+} from '../../../config/constants.js';
 import AppError from '../../../utils/AppError.js';
 import { normalizeLanguage } from '../languageUtils.js';
 
@@ -95,13 +99,6 @@ export const CROP_VALIDATION_GEMINI_SCHEMA = {
   ],
 };
 
-const normalizeSupportedCrop = (cropValue) => {
-  if (typeof cropValue !== 'string') return null;
-  const cleaned = cropValue.trim().toLowerCase();
-  const match = SUPPORTED_CROPS.find((item) => item.toLowerCase() === cleaned);
-  return match || null;
-};
-
 /**
  * Strictly validate and normalize raw Gemini output on the backend.
  * Never trusts raw AI output without verifying types, enums, bounds, and crop constraints.
@@ -190,6 +187,9 @@ export const validateCropValidationResponse = (raw, language = 'en') => {
   }
 
   if (finalStatus !== 'VALID') {
+    if (finalStatus === 'UNSUPPORTED_CROP' && !finalIsPlant) {
+      finalStatus = 'NOT_A_PLANT';
+    }
     finalCrop = null;
     finalIsSupported = false;
     if (finalStatus === 'NOT_A_PLANT') {

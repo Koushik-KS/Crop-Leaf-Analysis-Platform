@@ -60,6 +60,9 @@ export const validateCrop = async (req, res, next) => {
       },
     });
   } catch (err) {
+    if (abortSignal.aborted || res.writableEnded) {
+      return;
+    }
     return next(err);
   } finally {
     cleanup();
@@ -111,6 +114,13 @@ export const detectDisease = async (req, res, next) => {
     });
     uploadedPublicId = storageResult.imagePublicId;
 
+    if (abortSignal.aborted) {
+      if (uploadedPublicId) {
+        await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
+      }
+      return;
+    }
+
     const { diseaseAnalysis, validation } = result;
 
     const savedRecord = await DiseaseAnalysis.create({
@@ -154,6 +164,9 @@ export const detectDisease = async (req, res, next) => {
   } catch (err) {
     if (uploadedPublicId) {
       await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
+    }
+    if (abortSignal.aborted || res.writableEnded) {
+      return;
     }
     return next(err);
   } finally {
@@ -282,6 +295,14 @@ export const identifyPlant = async (req, res, next) => {
     });
     uploadedPublicId = storageResult.imagePublicId;
 
+    if (abortSignal.aborted) {
+      if (uploadedPublicId) {
+        await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
+        uploadedPublicId = null;
+      }
+      return;
+    }
+
     const { plantIdentification, validation } = result;
 
     const savedRecord = await PlantIdentification.create({
@@ -318,7 +339,7 @@ export const identifyPlant = async (req, res, next) => {
           id: savedRecord._id.toString(),
           imageUrl: savedRecord.imageUrl,
           imagePublicId: savedRecord.imagePublicId,
-          storageStatus: savedRecord.storageStatus,
+          storageStatus: savedRecord.imageStorageStatus,
           storageError: savedRecord.storageError,
           createdAt: savedRecord.createdAt,
         },
@@ -327,6 +348,9 @@ export const identifyPlant = async (req, res, next) => {
   } catch (err) {
     if (uploadedPublicId) {
       await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
+    }
+    if (abortSignal.aborted || res.writableEnded) {
+      return;
     }
     return next(err);
   } finally {
@@ -463,7 +487,60 @@ export const analyzeBatch = async (req, res, next) => {
       })
     );
 
+    if (abortSignal.aborted) {
+      if (uploadedPublicIds.length > 0) {
+        await deleteCloudinaryAssets(uploadedPublicIds).catch(() => {});
+      }
+      return;
+    }
+
     const batchId = crypto.randomUUID();
+    const allItemsFailed =
+      !batchResult.quotaExceeded &&
+      batchResult.summary.successfullyAnalyzed === 0 &&
+      batchResult.summary.rejected === 0 &&
+      itemsWithStorage.length > 0 &&
+      itemsWithStorage.every((item) => item.processingStatus === 'FAILED');
+
+    if (allItemsFailed) {
+      if (uploadedPublicIds.length > 0) {
+        await deleteCloudinaryAssets(uploadedPublicIds).catch(() => {});
+      }
+      const firstFailed = itemsWithStorage[0];
+      const failureCode = firstFailed?.errorCode || 'AI_UNAVAILABLE';
+      const statusCode =
+        failureCode === 'AI_TIMEOUT'
+          ? 504
+          : failureCode === 'AI_UNAVAILABLE'
+            ? 503
+            : 502;
+
+      return sendError(res, {
+        statusCode,
+        message:
+          firstFailed?.rejectionReason ||
+          'AI analysis failed for all uploaded images. Please retry shortly.',
+        error: {
+          code: failureCode,
+          batch: {
+            id: null,
+            batchId,
+            processingStatus: batchResult.processingStatus,
+            quotaExceeded: false,
+            quotaErrorMessage: null,
+            summary: batchResult.summary,
+            items: itemsWithStorage.map((item) => ({
+            ...item,
+            imageUrl: null,
+            imagePublicId: null,
+            imageStorageStatus: null,
+          })),
+            createdAt: new Date().toISOString(),
+          },
+        },
+      });
+    }
+
     const savedBatch = await MultiImageAnalysis.create({
       user: req.user.id,
       batchId,

@@ -1,5 +1,8 @@
 import { Type } from '@google/genai';
-import { SUPPORTED_CROPS } from '../../../config/constants.js';
+import {
+  SUPPORTED_CROPS,
+  normalizeSupportedCrop,
+} from '../../../config/constants.js';
 import AppError from '../../../utils/AppError.js';
 import { normalizeLanguage } from '../languageUtils.js';
 
@@ -115,10 +118,17 @@ const cleanStringArray = (value, fieldName) => {
       'AI_MALFORMED_RESPONSE'
     );
   }
-  return value
-    .filter((item) => typeof item === 'string')
-    .map((item) => item.trim())
-    .filter(Boolean);
+
+  return value.map((item) => {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new AppError(
+        `AI returned a malformed entry in ${fieldName}.`,
+        502,
+        'AI_MALFORMED_RESPONSE'
+      );
+    }
+    return item.trim();
+  });
 };
 
 const cleanRequiredString = (value, fieldName) => {
@@ -154,6 +164,7 @@ export const validateDiseaseDetectionResponse = (raw, expectedCrop, language = '
   }
 
   const {
+    crop,
     status,
     diseaseName,
     confidence,
@@ -168,6 +179,15 @@ export const validateDiseaseDetectionResponse = (raw, expectedCrop, language = '
     preventiveMeasures,
     summary,
   } = raw;
+
+  const returnedCrop = normalizeSupportedCrop(crop);
+  if (!returnedCrop || returnedCrop !== expectedCrop) {
+    throw new AppError(
+      'AI returned a crop that does not match the validated crop.',
+      502,
+      'AI_MALFORMED_RESPONSE'
+    );
+  }
 
   if (!DISEASE_STATUSES.includes(status)) {
     throw new AppError(
@@ -233,14 +253,19 @@ export const validateDiseaseDetectionResponse = (raw, expectedCrop, language = '
     typeof diseaseName === 'string' && diseaseName.trim() ? diseaseName.trim() : null;
   let finalSeverity = severity;
   let finalArea = normalizedArea;
+  const uncertainFallback = isKn ? UNCERTAIN_DISEASE_MESSAGE_KN : UNCERTAIN_DISEASE_MESSAGE;
 
   // Enforce domain invariants so forced or contradictory outputs are corrected
+  if (normalizedConfidence < 50 && finalStatus !== 'UNCERTAIN') {
+    finalStatus = 'UNCERTAIN';
+  }
+
   if (finalStatus === 'DISEASED') {
     const looksUncertainName =
       !finalDiseaseName ||
       ['unknown', 'uncertain', 'none', 'n/a'].includes(finalDiseaseName.toLowerCase());
 
-    if (looksUncertainName || normalizedConfidence < 50) {
+    if (looksUncertainName) {
       finalStatus = 'UNCERTAIN';
     } else if (finalSeverity === 'None') {
       finalSeverity = 'Uncertain';
@@ -257,10 +282,8 @@ export const validateDiseaseDetectionResponse = (raw, expectedCrop, language = '
     finalDiseaseName = null;
     finalSeverity = 'Uncertain';
     finalArea = null;
-    cleanedSummary = isKn ? UNCERTAIN_DISEASE_MESSAGE_KN : UNCERTAIN_DISEASE_MESSAGE;
-    if (!cleanedExplanation) {
-      cleanedExplanation = isKn ? UNCERTAIN_DISEASE_MESSAGE_KN : UNCERTAIN_DISEASE_MESSAGE;
-    }
+    cleanedSummary = uncertainFallback;
+    cleanedExplanation = uncertainFallback;
   }
 
   return {
@@ -271,11 +294,13 @@ export const validateDiseaseDetectionResponse = (raw, expectedCrop, language = '
     diseaseName: finalDiseaseName,
     confidence: normalizedConfidence,
     visualEvidence: cleanedEvidence,
-    symptoms: finalStatus === 'HEALTHY' ? [] : cleanedSymptoms,
+    symptoms: finalStatus === 'HEALTHY' || (finalStatus === 'UNCERTAIN' && status !== 'UNCERTAIN')
+      ? []
+      : cleanedSymptoms,
     severity: finalSeverity,
     estimatedAffectedAreaPercent: finalArea,
     diseaseExplanation: cleanedExplanation,
-    possibleCauses: finalStatus === 'HEALTHY' ? [] : cleanedCauses,
+    possibleCauses: finalStatus === 'DISEASED' ? cleanedCauses : [],
     managementRecommendations: cleanedManagement,
     treatmentGuidance: finalStatus === 'DISEASED' ? cleanedTreatment : [],
     preventiveMeasures: cleanedPrevention,

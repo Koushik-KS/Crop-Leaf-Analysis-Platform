@@ -141,13 +141,8 @@ const PlantIdentificationPage = () => {
         showToast(tStatus('UNCERTAIN'), 'info');
       }
     } catch (err) {
-      const rawMessage = err.message || t('plant.identifyError');
-      const isQuota =
-        rawMessage.toLowerCase().includes('quota') ||
-        rawMessage.toLowerCase().includes('rate limit');
-      const displayMessage = isQuota ? t('multi.quotaWarning') : rawMessage;
+      const displayMessage = err.message || t('plant.identifyError');
       setApiError(displayMessage);
-      showToast(displayMessage, 'error');
     } finally {
       setAnalyzing(false);
     }

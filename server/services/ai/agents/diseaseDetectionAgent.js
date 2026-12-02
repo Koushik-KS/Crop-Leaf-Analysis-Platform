@@ -1,3 +1,5 @@
+import { SUPPORTED_CROPS } from '../../../config/constants.js';
+import AppError from '../../../utils/AppError.js';
 import { generateStructuredVisionJSON } from '../geminiService.js';
 import { normalizeLanguage } from '../languageUtils.js';
 import {
@@ -22,6 +24,14 @@ export const runDiseaseDetectionAgent = async ({
   timeoutMs,
   abortSignal,
 }) => {
+  if (!SUPPORTED_CROPS.includes(crop)) {
+    throw new AppError(
+      'Disease Detection Agent requires a validated supported crop from Crop Validation Agent.',
+      400,
+      'CROP_VALIDATION_REQUIRED'
+    );
+  }
+
   const normalizedLang = normalizeLanguage(language);
   const rawResult = await generateStructuredVisionJSON({
     imageBuffer,

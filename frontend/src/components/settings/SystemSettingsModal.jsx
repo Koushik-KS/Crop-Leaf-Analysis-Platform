@@ -148,7 +148,6 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
     } catch (err) {
       const msg = err.message || 'Gemini connection test failed.';
       setTestError(msg);
-      showToast(msg, 'error');
     } finally {
       setTestingKey(false);
     }
@@ -179,10 +178,18 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       const res = await updateSystemSettings(payload);
       const updated = res?.data || settingsData;
       setSettingsData(updated);
+      if (updated?.userSettings?.selectedModel || updated?.gemini?.effectiveModel) {
+        setSelectedModel(
+          updated.userSettings?.selectedModel || updated.gemini?.effectiveModel
+        );
+      }
       setCustomKeyInput('');
       setShowCustomKey(false);
       setTestResult(null);
       setTestError('');
+      if (onRefreshHealth) {
+        onRefreshHealth().catch(() => {});
+      }
 
       const successText = trimmedKey
         ? `Personal custom Gemini API key encrypted and saved (${updated?.userSettings?.maskedCustomKey || 'Active'}).`
@@ -192,7 +199,6 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
     } catch (err) {
       const msg = err.message || 'Unable to save settings.';
       setSaveError(msg);
-      showToast(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -414,7 +420,9 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     <div className="kv-settings-status-tile">
                       <span className="kv-settings-tile-label">{t('settings.healthCheck')}</span>
                       <div className="kv-settings-tile-row">
-                        {testResult?.connected ? (
+                        {testingKey ? (
+                          <Badge variant="neutral">{t('settings.checking')}</Badge>
+                        ) : testResult?.connected ? (
                           <Badge variant="success" icon={FiCheckCircle}>
                             {t('settings.connected')} ({testResult.latencyMs} ms)
                           </Badge>
@@ -423,7 +431,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                             {t('settings.offline')}
                           </Badge>
                         ) : (
-                          <Badge variant="neutral">{t('settings.checking')}</Badge>
+                          <Badge variant="neutral">{t('settings.testKeyBtn')}</Badge>
                         )}
                         <span className="kv-settings-tile-meta">
                           {userSettings?.hasCustomKey
@@ -469,7 +477,13 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         id="llm-model-select"
                         className="kv-select"
                         value={selectedModel}
-                        onChange={(e) => setSelectedModel(e.target.value)}
+                        onChange={(e) => {
+                          setSelectedModel(e.target.value);
+                          setTestResult(null);
+                          setTestError('');
+                          setSaveError('');
+                          setSaveSuccessMsg('');
+                        }}
                         disabled={busy}
                       >
                         {(gemini?.supportedModels || []).map((m) => (

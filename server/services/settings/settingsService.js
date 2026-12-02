@@ -286,6 +286,7 @@ export const testActiveGeminiKey = async (userId, { apiKey, model } = {}) => {
   return {
     tested: true,
     connected: result.connected,
+    generationVerified: Boolean(result.generationVerified),
     testedSource,
     testedSourceLabel:
       testedSource === 'ENTERED_KEY'

@@ -88,12 +88,10 @@ const MultiImageAnalysisPage = () => {
 
   const handleFilesChange = (nextFiles) => {
     setFiles(nextFiles);
-    if (!nextFiles.length) {
-      setBatchResult(null);
-      setPreviewMap({});
-      setSelectedIndex(null);
-      setApiError('');
-    }
+    setBatchResult(null);
+    setPreviewMap({});
+    setSelectedIndex(null);
+    setApiError('');
   };
 
   const handleBatchAnalyze = async () => {
@@ -143,7 +141,6 @@ const MultiImageAnalysisPage = () => {
       }
       const msg = err.message || t('multi.batchError');
       setApiError(msg);
-      showToast(msg, 'error');
     } finally {
       setAnalyzing(false);
     }

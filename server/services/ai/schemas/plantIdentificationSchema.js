@@ -112,10 +112,16 @@ const cleanStringArray = (value, fieldName) => {
       'AI_MALFORMED_RESPONSE'
     );
   }
-  return value
-    .filter((item) => typeof item === 'string')
-    .map((item) => item.trim())
-    .filter(Boolean);
+  return value.map((item) => {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new AppError(
+        `AI returned a malformed entry inside ${fieldName}.`,
+        502,
+        'AI_MALFORMED_RESPONSE'
+      );
+    }
+    return item.trim();
+  });
 };
 
 const cleanRequiredString = (value, fieldName) => {
@@ -189,22 +195,21 @@ export const validatePlantIdentificationResponse = (raw, expectedCrop, language 
   const normalizedConfidence = Math.round(confidence);
 
   // Reject unsupported crop names or contradictions returned by raw AI
-  if (crop !== null && crop !== undefined) {
-    const canonical = normalizeSupportedCrop(crop);
-    if (!canonical) {
-      throw new AppError(
-        'AI returned an unsupported crop name during plant identification.',
-        502,
-        'AI_MALFORMED_RESPONSE'
-      );
-    }
-    if (status === 'IDENTIFIED' && canonical !== expectedCrop) {
-      throw new AppError(
-        'AI returned an inconsistent crop identification.',
-        502,
-        'AI_MALFORMED_RESPONSE'
-      );
-    }
+  const canonicalCrop = crop === null || crop === undefined ? null : normalizeSupportedCrop(crop);
+  if (crop !== null && crop !== undefined && !canonicalCrop) {
+    throw new AppError(
+      'AI returned an unsupported crop name during plant identification.',
+      502,
+      'AI_MALFORMED_RESPONSE'
+    );
+  }
+
+  if (status === 'IDENTIFIED' && canonicalCrop !== expectedCrop) {
+    throw new AppError(
+      'AI returned an inconsistent or missing crop identification.',
+      502,
+      'AI_MALFORMED_RESPONSE'
+    );
   }
 
   const cleanedVisualTraits = cleanStringArray(

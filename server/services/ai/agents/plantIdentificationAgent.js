@@ -1,3 +1,5 @@
+import { SUPPORTED_CROPS } from '../../../config/constants.js';
+import AppError from '../../../utils/AppError.js';
 import { generateStructuredVisionJSON } from '../geminiService.js';
 import { normalizeLanguage } from '../languageUtils.js';
 import {
@@ -22,6 +24,14 @@ export const runPlantIdentificationAgent = async ({
   timeoutMs,
   abortSignal,
 }) => {
+  if (!SUPPORTED_CROPS.includes(crop)) {
+    throw new AppError(
+      'Plant identification cannot run for an unsupported crop.',
+      400,
+      'UNSUPPORTED_CROP'
+    );
+  }
+
   const normalizedLang = normalizeLanguage(language);
   const rawResult = await generateStructuredVisionJSON({
     imageBuffer,

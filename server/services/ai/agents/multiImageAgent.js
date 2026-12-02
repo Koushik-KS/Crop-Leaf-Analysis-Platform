@@ -71,6 +71,7 @@ export const runMultiImageAgent = async ({
   items,
   language = 'en',
   runSingleImageAnalysis,
+  abortSignal,
 }) => {
   const isKn = normalizeLanguage(language) === 'kn';
   if (!Array.isArray(items) || items.length === 0) {
@@ -94,6 +95,14 @@ export const runMultiImageAgent = async ({
   let quotaErrorMessage = null;
 
   for (const item of items) {
+    if (abortSignal?.aborted) {
+      throw new AppError(
+        'Client disconnected before Multi-Image Analysis finished.',
+        499,
+        'REQUEST_ABORTED'
+      );
+    }
+
     if (!item.binaryValid) {
       results.push(buildRejectedBinaryItem(item, isKn));
       continue;
@@ -199,7 +208,13 @@ export const runMultiImageAgent = async ({
         continue;
       }
 
-      if (err?.code === 'AI_NOT_CONFIGURED' || err?.code === 'AI_AUTH_ERROR') {
+      if (
+        abortSignal?.aborted ||
+        err?.code === 'REQUEST_ABORTED' ||
+        err?.code === 'AI_NOT_CONFIGURED' ||
+        err?.code === 'AI_AUTH_ERROR' ||
+        err?.code === 'AI_MODEL_UNAVAILABLE'
+      ) {
         throw err;
       }
 

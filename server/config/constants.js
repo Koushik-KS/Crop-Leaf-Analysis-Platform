@@ -9,6 +9,16 @@ export const SUPPORTED_CROPS = [
   'Arecanut',
 ];
 
+/**
+ * Normalizes a crop string to its exact canonical entry in SUPPORTED_CROPS, or null.
+ */
+export const normalizeSupportedCrop = (cropValue) => {
+  if (typeof cropValue !== 'string') return null;
+  const cleaned = cropValue.trim().toLowerCase();
+  if (!cleaned) return null;
+  return SUPPORTED_CROPS.find((item) => item.toLowerCase() === cleaned) || null;
+};
+
 export const UNSUPPORTED_CROP_MESSAGE =
   'This crop is not currently supported by KisanVision AI. We can analyze only Coffee, Black Pepper, Ginger, Cardamom, and Arecanut.';
 
@@ -37,18 +47,18 @@ export const SUPPORTED_GEMINI_MODELS = [
     description: 'Verified primary vision and JSON analysis model',
   },
   {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
+    description: 'Fast, resilient vision and JSON analysis model',
+  },
+  {
+    id: 'gemini-flash-lite-latest',
+    label: 'Gemini Flash-Lite Latest',
+    description: 'Latest Gemini Flash-Lite release alias',
+  },
+  {
     id: 'gemini-flash-latest',
     label: 'Gemini Flash Latest',
     description: 'Latest Gemini Flash release alias',
-  },
-  {
-    id: 'gemini-2.5-pro',
-    label: 'Gemini 2.5 Pro',
-    description: 'Higher-capacity Gemini Pro reasoning model',
-  },
-  {
-    id: 'gemini-2.5-flash-lite',
-    label: 'Gemini 2.5 Flash-Lite',
-    description: 'Lightweight Gemini Flash tier',
   },
 ];
