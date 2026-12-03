@@ -1,33 +1,52 @@
-# KisanVision AI
+# AI-Powered Crop Leaf Analysis Platform
 
-**Agentic AI Agricultural Intelligence Platform**
+**Agentic AI-Powered Agricultural Intelligence Platform**
 
-KisanVision AI is an AI-powered agricultural platform that helps users detect crop diseases, identify plants, analyze multiple crop images, and receive weather-based agricultural recommendations using AI.
+KisanVision AI is an AI-powered agricultural platform designed to help farmers and agricultural users analyze supported crops through intelligent image analysis and weather-based guidance.
 
-## Features
+## Project Objectives
 
-- **Disease Detection** – Identify crop diseases and provide severity analysis and management recommendations.
-- **Plant Identification** – Identify supported crops and provide botanical information.
-- **Multi-Image Analysis** – Analyze up to five images in a single batch.
-- **Weather Intelligence** – Real-time weather, forecasts, and crop recommendations.
-- **History & Analytics** – Track previous analyses, crop statistics, and activity.
-- **User Profile** – Manage account details and preferences.
-- **System & LLM Settings** – Monitor system status and manage personal Gemini API keys.
+### 1. AI-Based Plant Analysis
+- **Disease Detection:** Analyze plant images to identify possible diseases, assess severity, and provide management recommendations.
+- **Plant Identification:** Identify supported crops and provide relevant botanical information.
+- **Multi-Image Analysis:** Analyze up to five images in one session and summarize the findings.
+
+### 2. Weather Intelligence
+- Retrieve current weather conditions and forecast information.
+- Provide crop-aware agricultural recommendations based on available weather data and location.
+
+## Supporting Features
+
+- **History & Analytics:** Store previous analyses, revisit results, and view activity insights.
+- **Context-Aware AI Chat:** Ask follow-up questions about disease detection and plant identification results.
+- **Bilingual Interface:** English and Kannada language support.
+- **User Profile:** Manage account information and preferences.
+- **AI Settings:** Configure a personal Gemini API key and manage AI settings.
 
 ## Supported Crops
 
 Coffee · Black Pepper · Ginger · Cardamom · Arecanut
 
-## Tech Stack
+## Technology Stack
 
-- **Frontend:** React, Vite, JavaScript
-- **Backend:** Node.js, Express.js
-- **Database:** MongoDB Atlas
-- **AI:** Google Gemini API
-- **Image Storage:** Cloudinary
-- **Weather:** Open-Meteo / OpenWeatherMap
+| Layer | Technologies |
+|---|---|
+| Frontend | React, Vite, JavaScript |
+| Backend | Node.js, Express.js |
+| Database | MongoDB Atlas |
+| AI Integration | Google Gemini API |
+| Image Storage | Cloudinary |
+| Weather Services | Open-Meteo / OpenWeatherMap |
 
-## Installation
+## Getting Started
+
+### Prerequisites
+
+- Node.js and npm
+- MongoDB Atlas account
+- Google Gemini API key
+
+### Installation
 
 ```bash
 git clone https://github.com/Koushik-KS/KisanVision.git
@@ -35,38 +54,64 @@ cd KisanVision
 npm run install:all
 ```
 
-Configure environment variables using the `.env.example` files (never commit your real `.env` files to Git):
+### Environment Configuration
+
+Create the environment files:
 
 ```bash
 cp server/.env.example server/.env
 cp frontend/.env.example frontend/.env
 ```
 
-In `server/.env`, provide your own `MONGODB_URI`, strong random `JWT_SECRET`, `GEMINI_API_KEY`, and optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `SETTINGS_ENCRYPTION_KEY`, `CLOUDINARY_*`, and `WEATHER_API_KEY` values. If `.env` secrets were ever exposed publicly, rotate them immediately in MongoDB Atlas, Google AI Studio, and Cloudinary.
+Configure the required variables in `server/.env`:
 
-### Run the application
+- `MONGODB_URI`
+- `JWT_SECRET`
+- `GEMINI_API_KEY`
+
+Optional configuration:
+
+- `GEMINI_MODEL`
+- `GEMINI_FALLBACK_MODEL`
+- `SETTINGS_ENCRYPTION_KEY`
+- `CLOUDINARY_*`
+- `WEATHER_API_KEY`
+
+Keep API keys and environment files private. Never commit credentials to GitHub.
+
+### Run the Application
+
+Open two terminals from the project root.
+
+**Backend**
 
 ```bash
 npm run dev:server
+```
+
+**Frontend**
+
+```bash
 npm run dev:frontend
 ```
 
-Frontend: `http://localhost:5173`
+**Local URLs**
 
-Backend: `http://localhost:5000`
+- Frontend: http://localhost:5173
+- Backend: http://localhost:5000
 
 ## Deployment
 
-- Frontend: Vercel
-- Backend: Render
-- Database: MongoDB Atlas
+- **Frontend:** Vercel
+- **Backend:** Render
+- **Database:** MongoDB Atlas
 
 ## Author
 
 **Koushik KS Shetty**
 
-GitHub: [Koushik-KS](https://github.com/Koushik-KS)
+[GitHub Profile](https://github.com/Koushik-KS) · [Project Repository](https://github.com/Koushik-KS/KisanVision)
 
 ---
 
-*Built with AI to support smarter agricultural decision-making.*
+*Built to support smarter and more informed agricultural decision-making.*
