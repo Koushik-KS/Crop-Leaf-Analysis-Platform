@@ -19,6 +19,7 @@ export const runCropValidationAgent = async ({
   language = 'en',
   geminiConfig = {},
   timeoutMs,
+  deadlineAt = null,
   abortSignal,
 }) => {
   const normalizedLang = normalizeLanguage(language);
@@ -34,7 +35,10 @@ export const runCropValidationAgent = async ({
     fallbackModel: geminiConfig.fallbackModel,
     keySource: geminiConfig.keySource,
     keyPool: geminiConfig.keyPool,
+    autoModelSelection: geminiConfig.autoModelSelection !== false,
+    userId: geminiConfig.userId || null,
     timeoutMs,
+    deadlineAt,
     stageName: 'Crop Validation',
     abortSignal,
   });

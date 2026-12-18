@@ -63,6 +63,7 @@ const buildNotProcessedItem = (item, reason, errorCode = 'NOT_PROCESSED', valida
 });
 
 const MAX_BATCH_CONCURRENCY = 2;
+const MIN_ITEM_DEADLINE_BUDGET_MS = 5000;
 
 const buildQuotaStoppedItem = (item, isKn) =>
   buildNotProcessedItem(
@@ -74,10 +75,21 @@ const buildQuotaStoppedItem = (item, isKn) =>
     'NOT_PROCESSED'
   );
 
+const buildDeadlineStoppedItem = (item, isKn) =>
+  buildNotProcessedItem(
+    item,
+    isKn
+      ? 'ಬ್ಯಾಚ್ ವಿಶ್ಲೇಷಣೆಯ ಒಟ್ಟು ಸಮಯ ಮಿತಿ ಮುಗಿದಿರುವುದರಿಂದ ಈ ಚಿತ್ರವನ್ನು ಪ್ರಾರಂಭಿಸಲಾಗಿಲ್ಲ.'
+      : 'Not processed because the batch total time budget was exhausted by earlier images.',
+    'BATCH_DEADLINE_EXCEEDED',
+    'NOT_PROCESSED'
+  );
+
 /**
  * Multi Image Analysis Agent:
  * Processes up to 5 images with controlled concurrency (warming key-pool health on item 0,
- * then running remaining valid images at concurrency=2) and halts immediately if quota is reached.
+ * then running remaining valid images at concurrency=2), respects overall batch deadline,
+ * and halts unstarted items cleanly if quota is exhausted.
  */
 export const runMultiImageAgent = async ({
   items,
@@ -85,6 +97,7 @@ export const runMultiImageAgent = async ({
   runSingleImageAnalysis,
   abortSignal,
   concurrency = MAX_BATCH_CONCURRENCY,
+  batchTimeoutMs = 135000,
 }) => {
   const isKn = normalizeLanguage(language) === 'kn';
   if (!Array.isArray(items) || items.length === 0) {
@@ -103,6 +116,8 @@ export const runMultiImageAgent = async ({
     );
   }
 
+  const batchDeadlineAt =
+    Date.now() + Math.max(1000, Number(batchTimeoutMs) || 135000);
   const results = new Array(items.length);
   let quotaExceeded = false;
   let quotaErrorMessage = null;
@@ -132,10 +147,18 @@ export const runMultiImageAgent = async ({
       return;
     }
 
+    const remainingBatchMs = batchDeadlineAt - Date.now();
+    if (remainingBatchMs < MIN_ITEM_DEADLINE_BUDGET_MS) {
+      results[pos] = buildDeadlineStoppedItem(item, isKn);
+      return;
+    }
+
     try {
       const outcome = await runSingleImageAnalysis({
         imageBuffer: item.buffer,
         mimeType: item.mimeType,
+        remainingBatchMs,
+        batchDeadlineAt,
       });
 
       if (!outcome.executedDiseaseAgent || !outcome.diseaseAnalysis) {

@@ -60,6 +60,10 @@ const userSchema = new mongoose.Schema(
         enum: ['google-gemini'],
         default: 'google-gemini',
       },
+      autoModelSelection: {
+        type: Boolean,
+        default: true,
+      },
       model: {
         type: String,
         trim: true,

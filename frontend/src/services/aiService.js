@@ -12,7 +12,7 @@ export const validateCropImage = async (file, clientRequestId = null) => {
   formData.append('image', file);
 
   const response = await api.post('/ai/validate-crop', formData, {
-    timeout: 65000,
+    timeout: 55000,
     headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;
@@ -22,9 +22,9 @@ export const runDiseaseDetection = async (file, clientRequestId = null) => {
   const formData = new FormData();
   formData.append('image', file);
 
-  // Two sequential Gemini stages (55s max each) + Cloudinary + MongoDB persistence
+  // Two sequential Gemini stages (45s deadline each) + Cloudinary + MongoDB persistence
   const response = await api.post('/ai/disease-detection', formData, {
-    timeout: 120000,
+    timeout: 105000,
     headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;
@@ -39,9 +39,9 @@ export const runPlantIdentification = async (file, clientRequestId = null) => {
   const formData = new FormData();
   formData.append('image', file);
 
-  // Two sequential Gemini stages (55s max each) + Cloudinary + MongoDB persistence
+  // Two sequential Gemini stages (45s deadline each) + Cloudinary + MongoDB persistence
   const response = await api.post('/ai/plant-identification', formData, {
-    timeout: 120000,
+    timeout: 105000,
     headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;
@@ -58,9 +58,9 @@ export const runMultiImageAnalysis = async (files, clientRequestId = null) => {
     formData.append('images', file);
   });
 
-  // Up to 5 images with controlled concurrency (max 2) + Cloudinary uploads
+  // Up to 5 images bounded by 135s backend batch deadline + Cloudinary uploads
   const response = await api.post('/ai/multi-image-analysis', formData, {
-    timeout: 180000,
+    timeout: 150000,
     headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;

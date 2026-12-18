@@ -22,6 +22,7 @@ export const runPlantIdentificationAgent = async ({
   language = 'en',
   geminiConfig = {},
   timeoutMs,
+  deadlineAt = null,
   abortSignal,
 }) => {
   if (!SUPPORTED_CROPS.includes(crop)) {
@@ -45,7 +46,10 @@ export const runPlantIdentificationAgent = async ({
     fallbackModel: geminiConfig.fallbackModel,
     keySource: geminiConfig.keySource,
     keyPool: geminiConfig.keyPool,
+    autoModelSelection: geminiConfig.autoModelSelection !== false,
+    userId: geminiConfig.userId || null,
     timeoutMs,
+    deadlineAt,
     stageName: 'Plant Identification',
     abortSignal,
   });

@@ -98,6 +98,7 @@ export const runContextualChatAgent = async ({
   language = 'en',
   geminiConfig = {},
   timeoutMs,
+  deadlineAt = null,
   abortSignal,
   chatGenerator = generateContextualChatReply,
 }) => {
@@ -222,7 +223,10 @@ export const runContextualChatAgent = async ({
     fallbackModel: geminiConfig.fallbackModel,
     keySource: geminiConfig.keySource,
     keyPool: geminiConfig.keyPool,
+    autoModelSelection: geminiConfig.autoModelSelection !== false,
+    userId: userId || geminiConfig.userId || null,
     timeoutMs,
+    deadlineAt,
     stageName: 'Context AI Chat',
     abortSignal,
     onTelemetry: (meta) => {

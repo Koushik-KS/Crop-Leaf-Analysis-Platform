@@ -1,6 +1,7 @@
+import env from '../../config/env.js';
 import { SUPPORTED_CROPS } from '../../config/constants.js';
 import AppError from '../../utils/AppError.js';
-import { AI_META_SYMBOL } from './geminiService.js';
+import { AI_META_SYMBOL, MIN_ATTEMPT_BUDGET_MS } from './geminiService.js';
 import { runCropValidationAgent } from './agents/cropValidationAgent.js';
 import { runContextualChatAgent } from './agents/contextualChatAgent.js';
 import { runDiseaseDetectionAgent } from './agents/diseaseDetectionAgent.js';
@@ -42,7 +43,12 @@ const buildWorkflowAiMeta = (geminiConfig, ...stageOutputs) => {
       'PRIMARY_ENV',
     switchedFromPrimary: Boolean(switchedStage?.switchedFromPrimary),
     primaryFailureReason: switchedStage?.primaryFailureReason || null,
-    requestedModel: geminiConfig?.model || lastStage?.requestedModel || null,
+    switchReason:
+      switchedStage?.switchReason ||
+      fallbackStage?.switchReason ||
+      lastStage?.switchReason ||
+      null,
+    requestedModel: lastStage?.requestedModel || geminiConfig?.model || null,
     modelUsed: fallbackStage?.modelUsed || lastStage?.modelUsed || geminiConfig?.model || null,
     fallbackUsed: Boolean(fallbackStage),
     stages: stages.map((s) => ({
@@ -68,6 +74,7 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
     items,
     geminiConfig,
     timeoutMs,
+    deadlineAt: explicitDeadlineAt = null,
     abortSignal,
     language: rawLanguage,
   } = payload || {};
@@ -76,6 +83,10 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
   const detectDisease = deps.detectDiseaseAgent || runDiseaseDetectionAgent;
   const identifyPlant = deps.identifyPlantAgent || runPlantIdentificationAgent;
   const analyzeWeather = deps.weatherIntelligenceAgent || runWeatherIntelligenceAgent;
+  const stageBudgetMs =
+    typeof timeoutMs === 'number' && timeoutMs > 0
+      ? timeoutMs
+      : env.geminiTimeoutMs || 45000;
 
   if (taskType === AI_TASKS.CROP_VALIDATION) {
     if (!imageBuffer || !mimeType) {
@@ -85,12 +96,17 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
         'INVALID_ORCHESTRATOR_INPUT'
       );
     }
+    const stageDeadlineAt =
+      typeof explicitDeadlineAt === 'number' && explicitDeadlineAt > 0
+        ? Math.min(explicitDeadlineAt, Date.now() + stageBudgetMs)
+        : Date.now() + stageBudgetMs;
     return validateCrop({
       imageBuffer,
       mimeType,
       language,
       geminiConfig,
-      timeoutMs,
+      timeoutMs: Math.max(50, stageDeadlineAt - Date.now()),
+      deadlineAt: stageDeadlineAt,
       abortSignal,
     });
   }
@@ -104,13 +120,22 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       );
     }
 
+    const defaultWorkflowBudget = env.geminiWorkflowTimeoutMs || Math.min(90000, stageBudgetMs * 2);
+    const workflowDeadlineAt =
+      typeof explicitDeadlineAt === 'number' && explicitDeadlineAt > 0
+        ? explicitDeadlineAt
+        : Date.now() + Math.max(stageBudgetMs, Math.min(defaultWorkflowBudget, stageBudgetMs * 2));
+    const step1BudgetMs = Math.min(stageBudgetMs, Math.max(50, workflowDeadlineAt - Date.now()));
+    const step1DeadlineAt = Math.min(workflowDeadlineAt, Date.now() + step1BudgetMs);
+
     // Step 1: Always validate crop eligibility and image clarity first
     const validation = await validateCrop({
       imageBuffer,
       mimeType,
       language,
       geminiConfig,
-      timeoutMs,
+      timeoutMs: step1BudgetMs,
+      deadlineAt: step1DeadlineAt,
       abortSignal,
     });
 
@@ -131,6 +156,23 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       );
     }
 
+    const remainingWorkflowMs = workflowDeadlineAt - Date.now();
+    const minStep2ThresholdMs = Math.min(
+      MIN_ATTEMPT_BUDGET_MS,
+      Math.max(50, Math.floor(stageBudgetMs * 0.2))
+    );
+    if (remainingWorkflowMs < minStep2ThresholdMs) {
+      throw new AppError(
+        'AI workflow deadline exceeded before disease analysis stage could start. Please retry.',
+        504,
+        'AI_TIMEOUT',
+        { errorCategory: 'TIMEOUT' }
+      );
+    }
+
+    const step2BudgetMs = Math.min(stageBudgetMs, remainingWorkflowMs);
+    const step2DeadlineAt = Math.min(workflowDeadlineAt, Date.now() + step2BudgetMs);
+
     // Step 2: Execute Disease Detection Agent only for validated supported crops
     const diseaseAnalysis = await detectDisease({
       imageBuffer,
@@ -138,7 +180,8 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       crop: validation.crop,
       language,
       geminiConfig,
-      timeoutMs,
+      timeoutMs: step2BudgetMs,
+      deadlineAt: step2DeadlineAt,
       abortSignal,
     });
 
@@ -159,13 +202,22 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       );
     }
 
+    const defaultWorkflowBudget = env.geminiWorkflowTimeoutMs || Math.min(90000, stageBudgetMs * 2);
+    const workflowDeadlineAt =
+      typeof explicitDeadlineAt === 'number' && explicitDeadlineAt > 0
+        ? explicitDeadlineAt
+        : Date.now() + Math.max(stageBudgetMs, Math.min(defaultWorkflowBudget, stageBudgetMs * 2));
+    const step1BudgetMs = Math.min(stageBudgetMs, Math.max(50, workflowDeadlineAt - Date.now()));
+    const step1DeadlineAt = Math.min(workflowDeadlineAt, Date.now() + step1BudgetMs);
+
     // Step 1: Always validate crop eligibility and image clarity first
     const validation = await validateCrop({
       imageBuffer,
       mimeType,
       language,
       geminiConfig,
-      timeoutMs,
+      timeoutMs: step1BudgetMs,
+      deadlineAt: step1DeadlineAt,
       abortSignal,
     });
 
@@ -186,6 +238,23 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       );
     }
 
+    const remainingWorkflowMs = workflowDeadlineAt - Date.now();
+    const minStep2ThresholdMs = Math.min(
+      MIN_ATTEMPT_BUDGET_MS,
+      Math.max(50, Math.floor(stageBudgetMs * 0.2))
+    );
+    if (remainingWorkflowMs < minStep2ThresholdMs) {
+      throw new AppError(
+        'AI workflow deadline exceeded before plant identification stage could start. Please retry.',
+        504,
+        'AI_TIMEOUT',
+        { errorCategory: 'TIMEOUT' }
+      );
+    }
+
+    const step2BudgetMs = Math.min(stageBudgetMs, remainingWorkflowMs);
+    const step2DeadlineAt = Math.min(workflowDeadlineAt, Date.now() + step2BudgetMs);
+
     // Step 2: Execute Plant Identification Agent only for validated supported crops
     const plantIdentification = await identifyPlant({
       imageBuffer,
@@ -193,7 +262,8 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
       crop: validation.crop,
       language,
       geminiConfig,
-      timeoutMs,
+      timeoutMs: step2BudgetMs,
+      deadlineAt: step2DeadlineAt,
       abortSignal,
     });
 
@@ -206,16 +276,45 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
   }
 
   if (taskType === AI_TASKS.MULTI_IMAGE_ANALYSIS) {
+    const batchBudgetMs =
+      typeof timeoutMs === 'number' && timeoutMs > 0
+        ? timeoutMs
+        : env.geminiBatchTimeoutMs || 135000;
+    const perStageDefaultMs = env.geminiTimeoutMs || 45000;
+
     return runMultiImageAgent({
       items,
       language,
       abortSignal,
-      runSingleImageAnalysis: (singlePayload) =>
-        orchestrateAIWorkflow(
+      batchTimeoutMs: batchBudgetMs,
+      runSingleImageAnalysis: ({ remainingBatchMs, batchDeadlineAt, ...singlePayload }) => {
+        const effectiveRemainingMs =
+          typeof remainingBatchMs === 'number' && remainingBatchMs > 0
+            ? remainingBatchMs
+            : batchBudgetMs;
+        const cappedItemMs = Math.min(perStageDefaultMs * 2, effectiveRemainingMs);
+        const itemDeadlineAt =
+          typeof batchDeadlineAt === 'number' && batchDeadlineAt > 0
+            ? Math.min(batchDeadlineAt, Date.now() + cappedItemMs)
+            : Date.now() + cappedItemMs;
+        const cappedStageTimeout = Math.min(
+          perStageDefaultMs,
+          Math.max(50, itemDeadlineAt - Date.now())
+        );
+
+        return orchestrateAIWorkflow(
           AI_TASKS.DISEASE_DETECTION,
-          { ...singlePayload, language, geminiConfig, timeoutMs, abortSignal },
+          {
+            ...singlePayload,
+            language,
+            geminiConfig,
+            timeoutMs: cappedStageTimeout,
+            deadlineAt: itemDeadlineAt,
+            abortSignal,
+          },
           deps
-        ),
+        );
+      },
     });
   }
 
@@ -225,7 +324,18 @@ export const orchestrateAIWorkflow = async (taskType, payload, deps = {}) => {
 
   if (taskType === AI_TASKS.CONTEXTUAL_CHAT) {
     const chatAgent = deps.contextualChatAgent || runContextualChatAgent;
-    return chatAgent({ ...payload, language, geminiConfig, timeoutMs, abortSignal });
+    const chatDeadlineAt =
+      typeof explicitDeadlineAt === 'number' && explicitDeadlineAt > 0
+        ? Math.min(explicitDeadlineAt, Date.now() + stageBudgetMs)
+        : Date.now() + stageBudgetMs;
+    return chatAgent({
+      ...payload,
+      language,
+      geminiConfig,
+      timeoutMs: Math.max(50, chatDeadlineAt - Date.now()),
+      deadlineAt: chatDeadlineAt,
+      abortSignal,
+    });
   }
 
   throw new AppError(

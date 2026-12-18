@@ -42,14 +42,14 @@ export const SUPPORTED_LLM_PROVIDERS = [
 
 export const SUPPORTED_GEMINI_MODELS = [
   {
-    id: 'gemini-3.5-flash',
-    label: 'Gemini 3.5 Flash',
-    description: 'Standard Gemini 3.5 Flash model for multimodal crop vision & JSON',
-  },
-  {
     id: 'gemini-3.5-flash-lite',
     label: 'Gemini 3.5 Flash-Lite',
-    description: 'Low-latency Gemini 3.5 Flash-Lite tier for multimodal vision & JSON',
+    description: 'Low-latency Gemini 3.5 Flash-Lite candidate for multimodal vision & JSON',
+  },
+  {
+    id: 'gemini-3.5-flash',
+    label: 'Gemini 3.5 Flash',
+    description: 'Standard Gemini 3.5 Flash candidate for multimodal vision & JSON',
   },
   {
     id: 'gemini-flash-lite-latest',

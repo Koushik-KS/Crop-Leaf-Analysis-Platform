@@ -123,7 +123,8 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
   const [settingsData, setSettingsData] = useState(null);
 
   const [selectedProvider, setSelectedProvider] = useState('google-gemini');
-  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash');
+  const [autoModelSelection, setAutoModelSelection] = useState(true);
+  const [selectedModel, setSelectedModel] = useState('auto');
   const [customKeyInput, setCustomKeyInput] = useState('');
   const [showCustomKey, setShowCustomKey] = useState(false);
 
@@ -156,11 +157,12 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       setSettingsData(data);
       if (data?.userSettings) {
         setSelectedProvider(data.userSettings.provider || 'google-gemini');
+        setAutoModelSelection(data.userSettings.autoModelSelection !== false);
         setSelectedModel(
-          data.userSettings.effectiveModel ||
-            data.userSettings.selectedModel ||
-            data.gemini?.backendDefaultModel ||
-            'gemini-3.5-flash'
+          data.userSettings.selectedModel ||
+            (data.userSettings.autoModelSelection !== false
+              ? 'auto'
+              : data.gemini?.backendDefaultModel || 'gemini-3.5-flash')
         );
       }
     } catch (err) {
@@ -217,7 +219,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       const trimmed = customKeyInput.trim();
       const res = await testActiveGeminiKey({
         apiKey: keyTarget === 'auto' && trimmed ? trimmed : undefined,
-        model: selectedModel || undefined,
+        model: selectedModel !== 'auto' ? selectedModel : undefined,
         keyTarget: trimmed && keyTarget === 'auto' ? 'auto' : keyTarget,
       });
       setTestResult(res?.data || null);
@@ -227,7 +229,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
         message: err.message || 'Gemini connection test failed.',
         code: err.code || errDetails.code || 'AI_SERVICE_ERROR',
         errorCategory: errDetails.errorCategory || null,
-        testedModel: errDetails.testedModel || selectedModel,
+        testedModel: errDetails.testedModel || (selectedModel !== 'auto' ? selectedModel : null),
         keySource: errDetails.keySource || null,
       });
     } finally {
@@ -256,7 +258,8 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
     try {
       const payload = {
         provider: selectedProvider,
-        model: selectedModel,
+        autoModelSelection,
+        model: selectedModel === 'auto' ? null : selectedModel,
       };
       if (trimmedKey) {
         payload.customGeminiKey = trimmedKey;
@@ -266,9 +269,13 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       const refreshedRes = await fetchSystemSettings({ refresh: true }).catch(() => res);
       const updated = refreshedRes?.data || res?.data || settingsData;
       setSettingsData(updated);
-      if (updated?.userSettings?.effectiveModel || updated?.userSettings?.selectedModel) {
+      if (updated?.userSettings) {
+        setAutoModelSelection(updated.userSettings.autoModelSelection !== false);
         setSelectedModel(
-          updated.userSettings?.effectiveModel || updated.userSettings?.selectedModel
+          updated.userSettings.selectedModel ||
+            (updated.userSettings.autoModelSelection !== false
+              ? 'auto'
+              : updated.userSettings.effectiveModel || 'gemini-3.5-flash')
         );
       }
       setCustomKeyInput('');
@@ -280,8 +287,10 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
       }
 
       const successText = trimmedKey
-        ? `Personal custom Gemini API key encrypted and saved (${updated?.userSettings?.maskedCustomKey || 'Active'}).`
-        : `LLM model preference saved (${updated?.userSettings?.effectiveModel || selectedModel}).`;
+        ? `Backup Gemini API key encrypted and saved (${updated?.userSettings?.maskedCustomKey || 'Active'}).`
+        : updated?.userSettings?.autoModelSelection !== false
+          ? 'Automatic Gemini model selection & settings saved.'
+          : `Preferred Gemini model saved (${updated?.userSettings?.effectiveModel || selectedModel}).`;
       setSaveSuccessMsg(successText);
     } catch (err) {
       const msg = err.message || 'Unable to save settings.';
@@ -346,6 +355,9 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
   const primaryPoolBadge = formatKeyPoolHealth(gemini?.primaryKeyStatus, t);
   const backupPoolBadge = formatKeyPoolHealth(gemini?.backupKeyStatus, t);
   const activeKeySource = gemini?.activeKeySource || userSettings?.activeKeySource || 'NONE';
+  const primaryKeyStatus = gemini?.primaryKeyStatus;
+  const backupKeyStatus = gemini?.backupKeyStatus;
+  const runtimeInfo = gemini?.runtime;
   const geminiStatusMeta = resolveGeminiStatusPresentation({
     t,
     testingKey,
@@ -514,10 +526,17 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         <Badge variant={primaryPoolBadge.variant}>
                           {primaryPoolBadge.label}
                         </Badge>
-                        {activeKeySource === 'PRIMARY_ENV' && (
-                          <span className="kv-settings-tile-meta">{t('settings.activeKeySource')}</span>
+                        {typeof primaryKeyStatus?.eligibleModelCount === 'number' && primaryKeyStatus.configured && (
+                          <span className="kv-settings-tile-meta">
+                            {t('settings.eligibleModelsCount', { count: primaryKeyStatus.eligibleModelCount })}
+                          </span>
                         )}
                       </div>
+                      {primaryKeyStatus?.configured && (
+                        <span className="kv-settings-tile-meta">
+                          {t('settings.activeModelLabel')}: <strong>{primaryKeyStatus.activeModel}</strong> ({t('settings.autoSelectionEnabled')})
+                        </span>
+                      )}
                     </div>
 
                     <div className="kv-settings-status-tile">
@@ -530,6 +549,12 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                           <span className="kv-settings-tile-meta">{userSettings.maskedCustomKey}</span>
                         )}
                       </div>
+                      {backupKeyStatus?.configured && (
+                        <span className="kv-settings-tile-meta">
+                          {t('settings.activeModelLabel')}: <strong>{backupKeyStatus.activeModel}</strong> •{' '}
+                          {t('settings.eligibleModelsCount', { count: backupKeyStatus.eligibleModelCount || 0 })}
+                        </span>
+                      )}
                     </div>
 
                     <div className="kv-settings-status-tile">
@@ -546,15 +571,60 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                               : t('settings.noKeyActive')}
                         </span>
                       </div>
+                      {runtimeInfo?.lastModelUsed && (
+                        <span className="kv-settings-tile-meta">
+                          {t('settings.lastModelUsedLabel')}: <strong>{runtimeInfo.lastModelUsed}</strong>
+                          {runtimeInfo.fallbackUsed ? ` • ${t('settings.failoverOccurredLabel')}${runtimeInfo.switchReason ? ` (${runtimeInfo.switchReason})` : ''}` : ''}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* Section 3: LLM Provider & Model */}
+                {/* Section 3: LLM Provider, Auto Model Selection & Optional Override */}
                 <div className="kv-settings-section">
                   <h3 className="kv-settings-section-title">
                     <FiShield size={15} color="var(--kv-primary)" /> {t('settings.providerLabel')} &amp; {t('settings.modelLabel')}
                   </h3>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '10px 12px',
+                      borderRadius: 'var(--kv-radius-md)',
+                      backgroundColor: 'var(--kv-surface-subtle)',
+                      border: '1px solid var(--kv-border)',
+                    }}
+                  >
+                    <label
+                      htmlFor="auto-model-selection-toggle"
+                      style={{ display: 'flex', flexDirection: 'column', gap: 3, cursor: 'pointer', flex: 1 }}
+                    >
+                      <span style={{ fontSize: 13, fontWeight: 600 }}>
+                        {t('settings.autoSelectionLabel')}
+                      </span>
+                      <span style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
+                        {t('settings.autoSelectionHint')}
+                      </span>
+                    </label>
+                    <input
+                      id="auto-model-selection-toggle"
+                      type="checkbox"
+                      checked={autoModelSelection}
+                      onChange={(e) => {
+                        setAutoModelSelection(e.target.checked);
+                        setTestResult(null);
+                        setTestErrorMeta(null);
+                        setSaveError('');
+                        setSaveSuccessMsg('');
+                      }}
+                      disabled={busy}
+                      style={{ width: 18, height: 18, marginTop: 2, accentColor: 'var(--kv-primary)', cursor: 'pointer' }}
+                    />
+                  </div>
 
                   <div className="kv-grid-2">
                     <div className="kv-form-field">
@@ -584,7 +654,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
                     <div className="kv-form-field">
                       <label htmlFor="llm-model-select" className="kv-form-label">
-                        {t('settings.modelLabel')}
+                        {t('settings.preferredModelLabel')}
                       </label>
                       <select
                         id="llm-model-select"
@@ -599,6 +669,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         }}
                         disabled={busy}
                       >
+                        <option value="auto">{t('settings.autoModelOption')}</option>
                         {(gemini?.supportedModels || []).map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.label} ({m.id})
@@ -609,10 +680,15 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                   </div>
 
                   <p style={{ fontSize: 12, color: 'var(--kv-text-muted)' }}>
-                    {t('settings.effectiveRuntimeLabel')}: <strong>{userSettings?.effectiveModel}</strong>
+                    {t('settings.effectiveRuntimeLabel')}: <strong>{primaryKeyStatus?.activeModel || userSettings?.effectiveModel}</strong>
                     {gemini?.fallbackModel && (
                       <>
                         {' '}• {t('settings.fallbackRuntimeLabel')}: <strong>{gemini.fallbackModel}</strong>
+                      </>
+                    )}
+                    {gemini?.timeouts?.attemptTimeoutMs && (
+                      <>
+                        {' '}• Attempt/Stage Cap: <strong>{Math.round(gemini.timeouts.attemptTimeoutMs / 1000)}s / {Math.round(gemini.timeouts.stageTimeoutMs / 1000)}s</strong>
                       </>
                     )}
                   </p>

@@ -17,7 +17,7 @@ export const updateSystemSettings = async (payload) => {
 
 export const testActiveGeminiKey = async (payload = {}) => {
   const response = await api.post('/settings/test-key', payload, {
-    timeout: 20000,
+    timeout: 25000,
   });
   return response.data;
 };

@@ -9,62 +9,238 @@ import AppError from '../../utils/AppError.js';
 
 export const AI_META_SYMBOL = Symbol('geminiExecutionMeta');
 
-const DEFAULT_STAGE_TIMEOUT_MS = 60000;
-const SINGLE_ATTEMPT_TIMEOUT_MS = 16000;
+export const DEFAULT_ATTEMPT_TIMEOUT_MS = env.geminiAttemptTimeoutMs || 14000;
+export const DEFAULT_STAGE_TIMEOUT_MS = env.geminiTimeoutMs || 45000;
+export const MIN_ATTEMPT_BUDGET_MS = 3500;
+const DISCOVERY_TIMEOUT_MS = 6000;
+const DISCOVERY_TTL_MS = 20 * 60 * 1000;
 const MODEL_VERIFICATION_TTL_MS = 10 * 60 * 1000;
 
-const COOLDOWN_MS_QUOTA = 45000;
-const COOLDOWN_MS_TRANSIENT = 15000;
-const COOLDOWN_MS_AUTH = 5 * 60 * 1000;
+const COOLDOWN_MS_MODEL_TRANSIENT = 20000;
+const COOLDOWN_MS_MODEL_QUOTA = 45000;
+const COOLDOWN_MS_MODEL_UNAVAILABLE = 15 * 60 * 1000;
+const COOLDOWN_MS_KEY_QUOTA = 45000;
+const COOLDOWN_MS_KEY_AUTH = 5 * 60 * 1000;
+const SHARED_QUOTA_WINDOW_MS = 60000;
 
 const clientCache = new Map();
-const verifiedModelCache = new Map();
-const keyHealthMap = new Map();
+const discoveryCache = new Map(); // keyDigest -> { models, fetchedAt, expiresAt, source }
+const lastKnownValidDiscovery = new Map(); // keyDigest -> { models, updatedAt }
+const keyHealthMap = new Map(); // keyDigest -> { status, cooldownUntil, lastErrorCode, lastErrorCategory, recentQuotaModels: Map<model, ts>, updatedAt }
+const modelHealthMap = new Map(); // `${keyDigest}:${model}` -> { status, verified, cooldownUntil, lastErrorCode, lastErrorCategory, structuredJsonVerified, visionVerified, updatedAt }
+const runtimeTelemetryMap = new Map(); // scopeKey ('global' | userId) -> telemetry snapshot
 
 const DIAGNOSTIC_TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-const getSupportedModelIds = () => {
-  const ids = new Set(SUPPORTED_GEMINI_MODELS.map((m) => m.id));
-  if (env.geminiModel) ids.add(env.geminiModel);
-  if (env.geminiFallbackModel) ids.add(env.geminiFallbackModel);
-  return ids;
+// Non-agricultural / non-JSON / deprecated / audio / image-generation / robotics models excluded from eligible list
+const EXCLUDED_MODEL_PATTERNS = [
+  /^gemini-1\./i,
+  /^gemini-2\.0-/i,
+  /^gemini-2\.5-pro$/i,
+  /^gemini-2\.5-flash$/i,
+  /^gemini-2\.5-flash-lite$/i,
+  /embedding/i,
+  /-tts\b/i,
+  /transcribe/i,
+  /-image\b/i,
+  /image-preview/i,
+  /imagen/i,
+  /veo/i,
+  /nano-banana/i,
+  /aqa/i,
+  /robotics/i,
+  /computer-use/i,
+  /customtools/i,
+  /omni/i,
+  /argon/i,
+];
+
+const PREFERRED_DISCOVERY_RANK = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-flash-lite-latest',
+  'gemini-flash-latest',
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3.6-flash',
+  'gemini-3.7-flash',
+  'gemini-3.8-flash',
+  'gemini-pro-latest',
+  'gemini-3.1-pro-preview',
+];
+
+export const getBaselineModelCatalog = () => {
+  const ordered = [
+    ...SUPPORTED_GEMINI_MODELS.map((m) => m.id),
+    env.geminiModel,
+    env.geminiFallbackModel,
+  ].filter((id) => typeof id === 'string' && id.trim());
+  return Array.from(new Set(ordered.map((id) => id.trim())));
+};
+
+const normalizeModelId = (rawName) =>
+  String(rawName || '')
+    .trim()
+    .replace(/^models\//i, '');
+
+export const isCompatibleGeminiModel = (modelObj) => {
+  const id = typeof modelObj === 'string' ? normalizeModelId(modelObj) : normalizeModelId(modelObj?.name);
+  if (!id || !id.toLowerCase().includes('gemini')) {
+    return false;
+  }
+
+  if (
+    typeof modelObj === 'object' &&
+    Array.isArray(modelObj.supportedActions) &&
+    !modelObj.supportedActions.includes('generateContent')
+  ) {
+    return false;
+  }
+
+  if (EXCLUDED_MODEL_PATTERNS.some((pattern) => pattern.test(id))) {
+    return false;
+  }
+
+  return true;
+};
+
+const scoreDiscoveredModel = (modelId) => {
+  const exactIdx = PREFERRED_DISCOVERY_RANK.indexOf(modelId);
+  if (exactIdx !== -1) return exactIdx;
+  if (/lite/i.test(modelId) && !/preview/i.test(modelId)) return 50;
+  if (/flash/i.test(modelId) && !/preview/i.test(modelId)) return 60;
+  if (/preview/i.test(modelId)) return 80;
+  return 100;
 };
 
 const getKeyDigest = (apiKey) =>
   crypto.createHash('sha256').update(String(apiKey || '')).digest('hex');
 
-const getCachedModelVerification = (keyDigest, modelName) => {
-  const entry = verifiedModelCache.get(`${keyDigest}:${modelName}`);
-  if (!entry) return null;
-  if (Date.now() - entry.checkedAt > MODEL_VERIFICATION_TTL_MS) {
-    verifiedModelCache.delete(`${keyDigest}:${modelName}`);
-    return null;
-  }
-  return entry;
-};
-
-const setCachedModelVerification = (keyDigest, modelName, payload) => {
-  if (verifiedModelCache.size >= 200) {
-    const oldestKey = verifiedModelCache.keys().next().value;
-    verifiedModelCache.delete(oldestKey);
-  }
-  verifiedModelCache.set(`${keyDigest}:${modelName}`, {
-    ...payload,
-    checkedAt: Date.now(),
-  });
-};
-
-const parseProviderRetryDelayMs = (err) => {
+const parseProviderRetryDelayMs = (err, fallbackMs = COOLDOWN_MS_MODEL_QUOTA) => {
   const raw =
     err?.retryDelay ||
     err?.error?.details?.find?.((d) => d?.retryDelay)?.retryDelay ||
     String(err?.message || '');
   const match = String(raw).match(/(\d+(?:\.\d+)?)s\b/i);
-  if (!match) return COOLDOWN_MS_QUOTA;
+  if (!match) return fallbackMs;
   const parsedMs = Math.round(Number(match[1]) * 1000);
-  if (!Number.isFinite(parsedMs) || parsedMs <= 0) return COOLDOWN_MS_QUOTA;
+  if (!Number.isFinite(parsedMs) || parsedMs <= 0) return fallbackMs;
   return Math.min(Math.max(parsedMs, 15000), 90000);
+};
+
+/**
+ * Inspects @google/genai 429 error details to distinguish model-specific RPM limits
+ * from account/project-wide quota exhaustion.
+ */
+export const detectQuotaScope = (err, modelName, existingRecord = null) => {
+  const rawMessage = String(err?.message || '');
+  const lower = rawMessage.toLowerCase();
+  const details = Array.isArray(err?.error?.details) ? err.error.details : [];
+
+  const mentionedModels = new Set();
+  let mentionsProjectQuotaId = false;
+  let hasZeroQuotaValue = false;
+
+  for (const detail of details) {
+    const violations = Array.isArray(detail?.violations) ? detail.violations : [];
+    for (const v of violations) {
+      const qId = String(v?.quotaId || '');
+      const dimModel = v?.quotaDimensions?.model;
+      if (dimModel) mentionedModels.add(normalizeModelId(dimModel));
+      if (String(v?.quotaValue) === '0') hasZeroQuotaValue = true;
+      if (/perproject(?!.*permodel)/i.test(qId)) {
+        mentionsProjectQuotaId = true;
+      }
+    }
+  }
+
+  if (
+    mentionsProjectQuotaId ||
+    lower.includes('billing') ||
+    lower.includes('exceeded your current quota, please check your plan') &&
+      (hasZeroQuotaValue || (!lower.includes('per_model') && !lower.includes('permodel') && !lower.includes('model:')))
+  ) {
+    // However, free-tier errors with "PerProjectPerModel" and a model quotaDimension target a specific model first
+    if (!lower.includes('perprojectpermodel') && !lower.includes('"model"')) {
+      return { scope: 'PROJECT_SHARED', mentionedModels: Array.from(mentionedModels) };
+    }
+  }
+
+  // Track distinct models hitting 429 on this same key within 60s -> indicates shared project exhaustion
+  const now = Date.now();
+  const recentQuotaModels = new Map(existingRecord?.recentQuotaModels || []);
+  for (const [m, ts] of recentQuotaModels.entries()) {
+    if (now - ts > SHARED_QUOTA_WINDOW_MS) {
+      recentQuotaModels.delete(m);
+    }
+  }
+  const activeHitModel = normalizeModelId(
+    Array.from(mentionedModels)[0] || modelName || 'unknown'
+  );
+  recentQuotaModels.set(activeHitModel, now);
+
+  if (recentQuotaModels.size >= 2) {
+    return {
+      scope: 'PROJECT_SHARED',
+      mentionedModels: Array.from(recentQuotaModels.keys()),
+      recentQuotaModels,
+    };
+  }
+
+  return {
+    scope: 'MODEL_SPECIFIC',
+    mentionedModels: [activeHitModel],
+    recentQuotaModels,
+  };
+};
+
+export const getModelHealthSnapshot = (apiKey, modelName) => {
+  const normalizedModel = normalizeModelId(modelName);
+  if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim() || !normalizedModel) {
+    return {
+      model: normalizedModel,
+      status: 'UNKNOWN',
+      eligible: false,
+      cooldownRemainingMs: 0,
+      lastErrorCode: null,
+    };
+  }
+
+  const keyDigest = getKeyDigest(apiKey.trim());
+  const rec = modelHealthMap.get(`${keyDigest}:${normalizedModel}`);
+  if (!rec) {
+    return {
+      model: normalizedModel,
+      status: 'READY',
+      eligible: true,
+      cooldownRemainingMs: 0,
+      lastErrorCode: null,
+      verified: false,
+    };
+  }
+
+  const cooldownRemainingMs = Math.max(0, (rec.cooldownUntil || 0) - Date.now());
+  if (cooldownRemainingMs === 0 && rec.cooldownUntil > 0 && rec.status !== 'HEALTHY') {
+    return {
+      model: normalizedModel,
+      status: 'COOLDOWN_EXPIRED',
+      eligible: true,
+      cooldownRemainingMs: 0,
+      lastErrorCode: rec.lastErrorCode || null,
+      verified: Boolean(rec.verified),
+    };
+  }
+
+  return {
+    model: normalizedModel,
+    status: rec.status,
+    eligible: cooldownRemainingMs === 0,
+    cooldownRemainingMs,
+    lastErrorCode: rec.lastErrorCode || null,
+    verified: Boolean(rec.verified),
+  };
 };
 
 export const getKeyHealthSnapshot = (apiKey) => {
@@ -76,6 +252,7 @@ export const getKeyHealthSnapshot = (apiKey) => {
       lastErrorCode: null,
       lastErrorCategory: null,
       lastCheckedAt: null,
+      lastModel: null,
     };
   }
 
@@ -89,13 +266,12 @@ export const getKeyHealthSnapshot = (apiKey) => {
       lastErrorCode: null,
       lastErrorCategory: null,
       lastCheckedAt: null,
+      lastModel: null,
     };
   }
 
-  const now = Date.now();
-  const cooldownRemainingMs = Math.max(0, (record.cooldownUntil || 0) - now);
+  const cooldownRemainingMs = Math.max(0, (record.cooldownUntil || 0) - Date.now());
   if (cooldownRemainingMs === 0 && record.cooldownUntil > 0 && record.status !== 'HEALTHY') {
-    // Cooldown expired: key becomes eligible again (especially preferred primary key)
     return {
       status: 'COOLDOWN_EXPIRED',
       eligible: true,
@@ -103,6 +279,7 @@ export const getKeyHealthSnapshot = (apiKey) => {
       lastErrorCode: record.lastErrorCode || null,
       lastErrorCategory: record.lastErrorCategory || null,
       lastCheckedAt: record.updatedAt || null,
+      lastModel: record.lastModel || null,
     };
   }
 
@@ -113,65 +290,179 @@ export const getKeyHealthSnapshot = (apiKey) => {
     lastErrorCode: record.lastErrorCode || null,
     lastErrorCategory: record.lastErrorCategory || null,
     lastCheckedAt: record.updatedAt || null,
+    lastModel: record.lastModel || null,
   };
 };
 
-const markKeySuccess = (keyDigest, modelName) => {
+const markModelSuccess = (
+  keyDigest,
+  modelName,
+  { structuredJsonVerified = false, visionVerified = false } = {}
+) => {
+  const normalizedModel = normalizeModelId(modelName);
+  const key = `${keyDigest}:${normalizedModel}`;
+  const prev = modelHealthMap.get(key);
+  modelHealthMap.set(key, {
+    status: 'HEALTHY',
+    verified: true,
+    cooldownUntil: 0,
+    lastErrorCode: null,
+    lastErrorCategory: null,
+    structuredJsonVerified: structuredJsonVerified || Boolean(prev?.structuredJsonVerified),
+    visionVerified: visionVerified || Boolean(prev?.visionVerified),
+    updatedAt: new Date().toISOString(),
+  });
+
+  // Also restore key-level health cleanly
   keyHealthMap.set(keyDigest, {
     status: 'HEALTHY',
     cooldownUntil: 0,
     lastErrorCode: null,
     lastErrorCategory: null,
-    lastModel: modelName,
+    lastModel: normalizedModel,
+    recentQuotaModels: new Map(),
     updatedAt: new Date().toISOString(),
   });
 };
 
-const markKeyFailure = (keyDigest, mappedErr, rawErr = null) => {
+const markKeyOrModelFailure = (keyDigest, modelName, mappedErr, rawErr = null) => {
   const code = mappedErr?.code;
+  const normalizedModel = normalizeModelId(modelName);
+
   if (
     !code ||
     code === 'AI_INVALID_REQUEST' ||
-    code === 'AI_MALFORMED_RESPONSE' ||
-    code === 'REQUEST_ABORTED' ||
-    code === 'AI_MODEL_UNAVAILABLE'
+    code === 'REQUEST_ABORTED'
   ) {
-    // Input/schema/abort/missing-model errors do not mean the API key itself is quota-blocked
-    return;
+    return { keyBlocked: false, modelBlocked: false };
   }
 
-  let status = 'TEMPORARILY_UNAVAILABLE';
-  let cooldownMs = COOLDOWN_MS_TRANSIENT;
+  const existingKeyRec = keyHealthMap.get(keyDigest);
 
+  // Key-wide credential failures invalidate all models on that key immediately
+  if (code === 'AI_AUTH_ERROR' || code === 'AI_PERMISSION_DENIED') {
+    keyHealthMap.set(keyDigest, {
+      status: 'INVALID_CREDENTIALS',
+      cooldownUntil: Date.now() + COOLDOWN_MS_KEY_AUTH,
+      lastErrorCode: code,
+      lastErrorCategory: mappedErr?.errorCategory || 'AUTHENTICATION',
+      lastModel: existingKeyRec?.lastModel || null,
+      recentQuotaModels: new Map(),
+      updatedAt: new Date().toISOString(),
+    });
+    return { keyBlocked: true, modelBlocked: true };
+  }
+
+  // Quota failures: distinguish model-specific RPM limit vs shared project quota
   if (code === 'AI_RATE_LIMIT') {
-    status = 'QUOTA_EXCEEDED';
-    cooldownMs = parseProviderRetryDelayMs(rawErr);
-  } else if (code === 'AI_AUTH_ERROR' || code === 'AI_PERMISSION_DENIED') {
-    status = 'INVALID_CREDENTIALS';
-    cooldownMs = COOLDOWN_MS_AUTH;
-  } else if (code === 'AI_TIMEOUT') {
-    status = 'TIMED_OUT';
-    cooldownMs = COOLDOWN_MS_TRANSIENT;
+    const cooldownMs = parseProviderRetryDelayMs(rawErr, COOLDOWN_MS_MODEL_QUOTA);
+    const scopeInfo = detectQuotaScope(rawErr, normalizedModel, existingKeyRec);
+
+    for (const m of scopeInfo.mentionedModels) {
+      modelHealthMap.set(`${keyDigest}:${m}`, {
+        status: 'QUOTA_EXCEEDED',
+        verified: false,
+        cooldownUntil: Date.now() + cooldownMs,
+        lastErrorCode: code,
+        lastErrorCategory: 'QUOTA_EXCEEDED',
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    if (scopeInfo.scope === 'PROJECT_SHARED') {
+      keyHealthMap.set(keyDigest, {
+        status: 'QUOTA_EXCEEDED',
+        cooldownUntil: Date.now() + Math.max(cooldownMs, COOLDOWN_MS_KEY_QUOTA),
+        lastErrorCode: code,
+        lastErrorCategory: 'QUOTA_EXCEEDED',
+        lastModel: existingKeyRec?.lastModel || null,
+        recentQuotaModels: scopeInfo.recentQuotaModels || new Map(),
+        updatedAt: new Date().toISOString(),
+      });
+      return { keyBlocked: true, modelBlocked: true };
+    }
+
+    // Single-model quota only: record recent hit on key without blocking other healthy models on this key
+    keyHealthMap.set(keyDigest, {
+      status: existingKeyRec?.status === 'HEALTHY' ? 'HEALTHY' : 'READY',
+      cooldownUntil: 0,
+      lastErrorCode: code,
+      lastErrorCategory: 'QUOTA_EXCEEDED',
+      lastModel: existingKeyRec?.lastModel || null,
+      recentQuotaModels: scopeInfo.recentQuotaModels || new Map(),
+      updatedAt: new Date().toISOString(),
+    });
+    return { keyBlocked: false, modelBlocked: true };
   }
 
-  keyHealthMap.set(keyDigest, {
-    status,
-    cooldownUntil: Date.now() + cooldownMs,
+  // Permanent/long model unavailability for this API key (404 / lacks generateContent)
+  if (code === 'AI_MODEL_UNAVAILABLE') {
+    modelHealthMap.set(`${keyDigest}:${normalizedModel}`, {
+      status: 'UNAVAILABLE_MODEL',
+      verified: false,
+      cooldownUntil: Date.now() + COOLDOWN_MS_MODEL_UNAVAILABLE,
+      lastErrorCode: code,
+      lastErrorCategory: 'MODEL_UNAVAILABLE',
+      updatedAt: new Date().toISOString(),
+    });
+    return { keyBlocked: false, modelBlocked: true };
+  }
+
+  // Recoverable per-model transient failures (503, 500, 502, 504, malformed JSON) -> short cooldown, NEVER permanent blacklist
+  const transientStatus =
+    code === 'AI_TIMEOUT'
+      ? 'TIMED_OUT'
+      : code === 'AI_MALFORMED_RESPONSE'
+        ? 'INVALID_JSON'
+        : 'TEMPORARILY_UNAVAILABLE';
+
+  modelHealthMap.set(`${keyDigest}:${normalizedModel}`, {
+    status: transientStatus,
+    verified: false,
+    cooldownUntil: Date.now() + COOLDOWN_MS_MODEL_TRANSIENT,
     lastErrorCode: code,
-    lastErrorCategory: mappedErr?.errorCategory || null,
+    lastErrorCategory: mappedErr?.errorCategory || 'PROVIDER_OVERLOAD',
     updatedAt: new Date().toISOString(),
   });
+  return { keyBlocked: false, modelBlocked: true };
 };
+
+export const recordRuntimeTelemetry = (scopeKey = 'global', telemetry) => {
+  if (!telemetry) return;
+  const payload = {
+    ...telemetry,
+    updatedAt: new Date().toISOString(),
+  };
+  runtimeTelemetryMap.set('global', payload);
+  if (scopeKey && scopeKey !== 'global') {
+    runtimeTelemetryMap.set(String(scopeKey), payload);
+  }
+};
+
+export const getLastRuntimeTelemetry = (scopeKey = 'global') =>
+  (scopeKey && runtimeTelemetryMap.get(String(scopeKey))) ||
+  runtimeTelemetryMap.get('global') ||
+  null;
 
 export const clearKeyCooldownForKey = (apiKey) => {
   if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) return;
-  keyHealthMap.delete(getKeyDigest(apiKey.trim()));
+  const keyDigest = getKeyDigest(apiKey.trim());
+  keyHealthMap.delete(keyDigest);
+  discoveryCache.delete(keyDigest);
+  for (const cacheKey of modelHealthMap.keys()) {
+    if (cacheKey.startsWith(`${keyDigest}:`)) {
+      modelHealthMap.delete(cacheKey);
+    }
+  }
 };
 
 export const clearGeminiCaches = () => {
   clientCache.clear();
-  verifiedModelCache.clear();
+  discoveryCache.clear();
+  lastKnownValidDiscovery.clear();
   keyHealthMap.clear();
+  modelHealthMap.clear();
+  runtimeTelemetryMap.clear();
 };
 
 const getClientForKey = (apiKeyOverride, keySource = 'PRIMARY_ENV', clientFactory = null) => {
@@ -278,10 +569,6 @@ export const sanitizeProviderMessage = (rawMessage, effectiveKey = '') => {
   return msg;
 };
 
-/**
- * Inspects multiple error shape locations across @google/genai ApiError, fetch errors,
- * and nested JSON payloads so status classification does not rely on a single property.
- */
 export const extractSdkErrorStatus = (err) => {
   const numericCandidates = [
     err?.status,
@@ -449,7 +736,7 @@ export const mapGeminiError = (
     msg.includes('not found for api version')
   ) {
     return buildError(
-      `Selected Gemini model "${modelName}" is unavailable or unsupported for this API key. Choose a supported model in Settings.`,
+      `Gemini model "${modelName}" is unavailable or unsupported for this API key.`,
       404,
       'AI_MODEL_UNAVAILABLE',
       'MODEL_UNAVAILABLE'
@@ -464,7 +751,7 @@ export const mapGeminiError = (
     msg.includes('rate limit')
   ) {
     return buildError(
-      'Gemini API quota or rate limit exceeded. Please wait briefly or verify backup key availability in Settings.',
+      'Gemini API quota or rate limit exceeded across eligible models/keys. Please wait briefly or verify backup quota.',
       429,
       'AI_RATE_LIMIT',
       'QUOTA_EXCEEDED'
@@ -524,7 +811,7 @@ export const mapGeminiError = (
     providerStatusText === 'internal'
   ) {
     return buildError(
-      `Gemini encountered a temporary internal error on model "${modelName}". Please try again.`,
+      `Gemini encountered a temporary provider error on model "${modelName}". Please try again.`,
       500,
       'AI_PROVIDER_ERROR',
       'PROVIDER_ERROR'
@@ -538,81 +825,6 @@ export const mapGeminiError = (
     'SERVICE_ERROR'
   );
 };
-
-export const isRetryableTransientError = (mappedErr) =>
-  mappedErr?.code === 'AI_UNAVAILABLE' ||
-  mappedErr?.code === 'AI_PROVIDER_ERROR' ||
-  mappedErr?.code === 'AI_TIMEOUT';
-
-export const isRecoverableForBackupKey = (mappedErr) =>
-  mappedErr?.code === 'AI_RATE_LIMIT' ||
-  mappedErr?.code === 'AI_UNAVAILABLE' ||
-  mappedErr?.code === 'AI_PROVIDER_ERROR' ||
-  mappedErr?.code === 'AI_TIMEOUT' ||
-  mappedErr?.code === 'AI_AUTH_ERROR' ||
-  mappedErr?.code === 'AI_PERMISSION_DENIED' ||
-  mappedErr?.code === 'AI_MODEL_UNAVAILABLE';
-
-export const buildCandidateModels = (
-  primaryModel,
-  fallbackModel,
-  allowModelFallback = true
-) => {
-  const candidates = [primaryModel];
-  const supportedIds = getSupportedModelIds();
-  if (
-    allowModelFallback &&
-    typeof fallbackModel === 'string' &&
-    fallbackModel.trim() &&
-    fallbackModel.trim() !== primaryModel &&
-    supportedIds.has(fallbackModel.trim())
-  ) {
-    candidates.push(fallbackModel.trim());
-  }
-  return candidates;
-};
-
-const abortableSleep = (delayMs, abortSignal) =>
-  new Promise((resolve, reject) => {
-    if (delayMs <= 0) {
-      resolve();
-      return;
-    }
-    if (abortSignal?.aborted) {
-      reject(
-        new AppError(
-          'Client disconnected before AI analysis finished.',
-          499,
-          'REQUEST_ABORTED',
-          { errorCategory: 'CLIENT_ABORT' }
-        )
-      );
-      return;
-    }
-
-    let onAbort;
-    const timer = setTimeout(() => {
-      if (abortSignal && onAbort) {
-        abortSignal.removeEventListener('abort', onAbort);
-      }
-      resolve();
-    }, delayMs);
-
-    if (abortSignal) {
-      onAbort = () => {
-        clearTimeout(timer);
-        reject(
-          new AppError(
-            'Client disconnected before AI analysis finished.',
-            499,
-            'REQUEST_ABORTED',
-            { errorCategory: 'CLIENT_ABORT' }
-          )
-        );
-      };
-      abortSignal.addEventListener('abort', onAbort, { once: true });
-    }
-  });
 
 export const runSingleGeminiAttempt = async ({
   client,
@@ -633,7 +845,7 @@ export const runSingleGeminiAttempt = async ({
     );
   }
 
-  const effectiveTimeoutMs = Math.max(100, Number(timeoutMs) || SINGLE_ATTEMPT_TIMEOUT_MS);
+  const effectiveTimeoutMs = Math.max(100, Number(timeoutMs) || DEFAULT_ATTEMPT_TIMEOUT_MS);
   const controller = new AbortController();
   let timeoutId;
   let onExternalAbort;
@@ -680,7 +892,12 @@ export const runSingleGeminiAttempt = async ({
 
   try {
     return await Promise.race([
-      requestFactory({ client, model: modelName, signal: controller.signal }),
+      requestFactory({
+        client,
+        model: modelName,
+        signal: controller.signal,
+        timeoutMs: effectiveTimeoutMs,
+      }),
       abortPromise,
     ]);
   } catch (err) {
@@ -690,6 +907,24 @@ export const runSingleGeminiAttempt = async ({
         499,
         'REQUEST_ABORTED',
         { errorCategory: 'CLIENT_ABORT' }
+      );
+    }
+    if (controller.signal.aborted) {
+      throw new AppError(
+        `${stageName} timed out after ${Math.round(effectiveTimeoutMs / 1000)}s waiting for Gemini model "${modelName}". Please retry.`,
+        504,
+        'AI_TIMEOUT',
+        {
+          errorCategory: 'TIMEOUT',
+          details: {
+            connected: false,
+            generationVerified: false,
+            ...(keySource ? { keySource } : {}),
+            testedModel: modelName,
+            errorCode: 'AI_TIMEOUT',
+            errorCategory: 'TIMEOUT',
+          },
+        }
       );
     }
     const mapped = mapGeminiError(err, modelName, effectiveKey, stageName, { keySource });
@@ -706,9 +941,279 @@ export const runSingleGeminiAttempt = async ({
 };
 
 /**
- * Verifies model metadata, auth, actual generateContent() execution, non-empty output,
- * structured JSON support, and safe multimodal image input readiness for the exact
- * selected key and selected model without falling back to another key.
+ * Discovers generateContent-compatible Gemini models for a specific API key with caching
+ * and safe fallback to the last known valid list on transient discovery failures.
+ */
+export const discoverEligibleModelsForKey = async ({
+  apiKey,
+  keySource = 'PRIMARY_ENV',
+  forceRefresh = false,
+  timeoutMs = DISCOVERY_TIMEOUT_MS,
+  abortSignal = null,
+  clientFactory = null,
+} = {}) => {
+  if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
+    return {
+      models: getBaselineModelCatalog(),
+      source: 'BASELINE_UNCONFIGURED',
+      stale: true,
+      fetchedAt: null,
+    };
+  }
+
+  const trimmedKey = apiKey.trim();
+  const keyDigest = getKeyDigest(trimmedKey);
+  const cached = discoveryCache.get(keyDigest);
+
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
+    return {
+      models: cached.models,
+      source: cached.source,
+      stale: false,
+      fetchedAt: cached.fetchedAt,
+    };
+  }
+
+  // If key is already known invalid credentials, avoid spamming models.list
+  const keyHealth = getKeyHealthSnapshot(trimmedKey);
+  if (keyHealth.status === 'INVALID_CREDENTIALS' && !forceRefresh) {
+    const lastKnown = lastKnownValidDiscovery.get(keyDigest);
+    return {
+      models: lastKnown?.models || getBaselineModelCatalog(),
+      source: lastKnown ? 'LAST_KNOWN' : 'BASELINE_FALLBACK',
+      stale: true,
+      fetchedAt: lastKnown?.updatedAt || null,
+    };
+  }
+
+  const { client, effectiveKey } = getClientForKey(trimmedKey, keySource, clientFactory);
+  if (typeof client?.models?.list !== 'function') {
+    const lastKnown = lastKnownValidDiscovery.get(keyDigest);
+    return {
+      models: lastKnown?.models || getBaselineModelCatalog(),
+      source: lastKnown ? 'LAST_KNOWN' : 'BASELINE_FALLBACK',
+      stale: true,
+      fetchedAt: lastKnown?.updatedAt || null,
+    };
+  }
+  const controller = new AbortController();
+  let timer;
+  let onExternalAbort;
+
+  const listWork = async () => {
+    const pager = await client.models.list({
+      config: {
+        abortSignal: controller.signal,
+        httpOptions: { timeout: timeoutMs },
+      },
+    });
+    const discovered = [];
+    for await (const modelObj of pager) {
+      if (isCompatibleGeminiModel(modelObj)) {
+        discovered.push(normalizeModelId(modelObj.name));
+      }
+      if (discovered.length >= 60) break;
+    }
+    return discovered;
+  };
+
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new AppError('Model discovery timed out.', 504, 'AI_TIMEOUT'));
+      }, timeoutMs);
+      if (abortSignal) {
+        onExternalAbort = () => {
+          clearTimeout(timer);
+          controller.abort();
+          reject(new AppError('Client disconnected during model discovery.', 499, 'REQUEST_ABORTED'));
+        };
+        abortSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    });
+
+    const rawDiscovered = await Promise.race([listWork(), timeoutPromise]);
+    const uniqueSorted = Array.from(new Set(rawDiscovered)).sort(
+      (a, b) => scoreDiscoveredModel(a) - scoreDiscoveredModel(b)
+    );
+
+    const finalModels = uniqueSorted.length > 0 ? uniqueSorted : getBaselineModelCatalog();
+    const fetchedAt = new Date().toISOString();
+
+    discoveryCache.set(keyDigest, {
+      models: finalModels,
+      source: uniqueSorted.length > 0 ? 'LIVE_DISCOVERED' : 'BASELINE_FALLBACK',
+      fetchedAt,
+      expiresAt: Date.now() + DISCOVERY_TTL_MS,
+    });
+    if (uniqueSorted.length > 0) {
+      lastKnownValidDiscovery.set(keyDigest, {
+        models: finalModels,
+        updatedAt: fetchedAt,
+      });
+    }
+
+    return {
+      models: finalModels,
+      source: uniqueSorted.length > 0 ? 'LIVE_DISCOVERED' : 'BASELINE_FALLBACK',
+      stale: false,
+      fetchedAt,
+    };
+  } catch (err) {
+    if (err?.code === 'REQUEST_ABORTED' || abortSignal?.aborted) {
+      throw err;
+    }
+    const mapped = mapGeminiError(err, 'models.list', effectiveKey, 'Model discovery', {
+      keySource,
+    });
+    if (mapped.code === 'AI_AUTH_ERROR' || mapped.code === 'AI_PERMISSION_DENIED') {
+      markKeyOrModelFailure(keyDigest, 'models.list', mapped, err);
+    }
+
+    const lastKnown = lastKnownValidDiscovery.get(keyDigest);
+    const fallbackModels = lastKnown?.models || getBaselineModelCatalog();
+
+    // Cache brief negative backoff so transient discovery failure does not hammer API on back-to-back calls
+    discoveryCache.set(keyDigest, {
+      models: fallbackModels,
+      source: lastKnown ? 'LAST_KNOWN' : 'BASELINE_FALLBACK',
+      fetchedAt: lastKnown?.updatedAt || null,
+      expiresAt: Date.now() + 60000,
+    });
+
+    return {
+      models: fallbackModels,
+      source: lastKnown ? 'LAST_KNOWN' : 'BASELINE_FALLBACK',
+      stale: true,
+      fetchedAt: lastKnown?.updatedAt || null,
+      errorCode: mapped.code,
+    };
+  } finally {
+    clearTimeout(timer);
+    if (abortSignal && onExternalAbort) {
+      abortSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+};
+
+export const getKeyDiscoverySnapshot = (apiKey) => {
+  if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim()) {
+    return {
+      models: [],
+      eligibleModels: [],
+      eligibleModelCount: 0,
+      source: 'NOT_CONFIGURED',
+      fetchedAt: null,
+    };
+  }
+
+  const trimmedKey = apiKey.trim();
+  const keyDigest = getKeyDigest(trimmedKey);
+  const cached = discoveryCache.get(keyDigest);
+  const lastKnown = lastKnownValidDiscovery.get(keyDigest);
+  const models = cached?.models || lastKnown?.models || getBaselineModelCatalog();
+  const eligibleModels = models.filter((m) => getModelHealthSnapshot(trimmedKey, m).eligible);
+
+  return {
+    models,
+    eligibleModels,
+    eligibleModelCount: eligibleModels.length,
+    source: cached?.source || (lastKnown ? 'LAST_KNOWN' : 'BASELINE_CATALOG'),
+    fetchedAt: cached?.fetchedAt || lastKnown?.updatedAt || null,
+  };
+};
+
+/**
+ * Selects ordered candidate models for one API key:
+ * - Never repeats the same model for that key
+ * - Excludes models currently in active cooldown when healthy alternatives exist
+ * - In Automatic Mode: prefers currently HEALTHY/READY models (preferred first if healthy)
+ * - In Manual Override Mode: tries manual preferredModel first (unless permanently dead/quota-blocked), then alternatives
+ */
+export const buildOrderedModelsForKey = ({
+  apiKey,
+  discoveredModels = [],
+  preferredModel = null,
+  fallbackModel = env.geminiFallbackModel,
+  autoModelSelection = true,
+}) => {
+  const poolSet = new Set();
+
+  const addIfCompatible = (m) => {
+    const clean = normalizeModelId(m);
+    if (clean && isCompatibleGeminiModel(clean)) {
+      poolSet.add(clean);
+    }
+  };
+
+  // Manual override preferred model goes first if valid
+  if (preferredModel) addIfCompatible(preferredModel);
+  if (fallbackModel) addIfCompatible(fallbackModel);
+  for (const m of discoveredModels) addIfCompatible(m);
+  for (const m of getBaselineModelCatalog()) addIfCompatible(m);
+
+  const allCandidates = Array.from(poolSet);
+  const healthyReady = [];
+  const transientCooldown = [];
+  const hardBlocked = [];
+
+  for (const m of allCandidates) {
+    const mh = getModelHealthSnapshot(apiKey, m);
+    if (mh.eligible) {
+      healthyReady.push({ model: m, health: mh });
+    } else if (
+      mh.status === 'TEMPORARILY_UNAVAILABLE' ||
+      mh.status === 'TIMED_OUT' ||
+      mh.status === 'INVALID_JSON'
+    ) {
+      transientCooldown.push({ model: m, health: mh });
+    } else {
+      hardBlocked.push({ model: m, health: mh });
+    }
+  }
+
+  // Sort eligible healthy models: verified HEALTHY first, then PREFERRED_DISCOVERY_RANK
+  const sortedHealthy = healthyReady.sort((a, b) => {
+    // Verified healthy models always rank highest in auto selection
+    if (autoModelSelection) {
+      if (a.health.status === 'HEALTHY' && b.health.status !== 'HEALTHY') return -1;
+      if (b.health.status === 'HEALTHY' && a.health.status !== 'HEALTHY') return 1;
+    }
+
+    const cleanPreferred = preferredModel ? normalizeModelId(preferredModel) : null;
+    if (cleanPreferred) {
+      if (a.model === cleanPreferred && b.model !== cleanPreferred) return -1;
+      if (b.model === cleanPreferred && a.model !== cleanPreferred) return 1;
+    }
+
+    const cleanFallback = fallbackModel ? normalizeModelId(fallbackModel) : null;
+    if (cleanFallback) {
+      if (a.model === cleanFallback && b.model !== cleanFallback) return -1;
+      if (b.model === cleanFallback && a.model !== cleanFallback) return 1;
+    }
+
+    return scoreDiscoveredModel(a.model) - scoreDiscoveredModel(b.model);
+  });
+
+  if (sortedHealthy.length > 0) {
+    return sortedHealthy.map((x) => x.model);
+  }
+
+  // Only if ALL models on this key are in short transient cooldown (and none are healthy)
+  if (transientCooldown.length > 0) {
+    return transientCooldown
+      .sort((a, b) => a.health.cooldownRemainingMs - b.health.cooldownRemainingMs)
+      .slice(0, 2)
+      .map((x) => x.model);
+  }
+
+  return [];
+};
+
+/**
+ * Verifies metadata, auth, actual generateContent(), non-empty structured JSON output,
+ * and safe multimodal image readiness for the exact requested key & model without silent cross-key switching.
  */
 export const testGeminiConnection = async ({
   apiKey,
@@ -718,7 +1223,7 @@ export const testGeminiConnection = async ({
   verifyVision = true,
   clientFactory = null,
 } = {}) => {
-  const effectiveModel = model || env.geminiModel || 'gemini-3.5-flash';
+  const effectiveModel = normalizeModelId(model || env.geminiModel || 'gemini-3.5-flash');
   const { client, effectiveKey, keyDigest } = getClientForKey(
     apiKey,
     keySource,
@@ -735,9 +1240,15 @@ export const testGeminiConnection = async ({
       effectiveKey,
       keySource,
       stageName: 'Gemini model metadata check',
-      timeoutMs: getRemainingMs(),
-      requestFactory: ({ client: sdkClient, model: targetModel }) =>
-        sdkClient.models.get({ model: targetModel }),
+      timeoutMs: Math.min(8000, getRemainingMs()),
+      requestFactory: ({ client: sdkClient, model: targetModel, signal, timeoutMs: reqTimeout }) =>
+        sdkClient.models.get({
+          model: targetModel,
+          config: {
+            abortSignal: signal,
+            httpOptions: { timeout: reqTimeout },
+          },
+        }),
     });
 
     if (
@@ -745,7 +1256,7 @@ export const testGeminiConnection = async ({
       !modelMeta.supportedActions.includes('generateContent')
     ) {
       throw new AppError(
-        `Model "${effectiveModel}" does not support generateContent(). Choose a supported Gemini model.`,
+        `Model "${effectiveModel}" does not support generateContent().`,
         404,
         'AI_MODEL_UNAVAILABLE',
         {
@@ -763,7 +1274,7 @@ export const testGeminiConnection = async ({
     }
 
     const generationBudgetMs = getRemainingMs();
-    if (generationBudgetMs < 1500) {
+    if (generationBudgetMs < 2000) {
       throw new AppError(
         'Gemini key verification timed out before generation check completed. Please try again.',
         504,
@@ -789,12 +1300,13 @@ export const testGeminiConnection = async ({
       keySource,
       stageName: 'Gemini generation test',
       timeoutMs: generationBudgetMs,
-      requestFactory: ({ client: sdkClient, model: targetModel, signal }) =>
+      requestFactory: ({ client: sdkClient, model: targetModel, signal, timeoutMs: reqTimeout }) =>
         sdkClient.models.generateContent({
           model: targetModel,
           contents: 'Return JSON {"ok": true, "status": "OK"} only.',
           config: {
             abortSignal: signal,
+            httpOptions: { timeout: reqTimeout },
             temperature: 0,
             maxOutputTokens: 32,
             responseMimeType: 'application/json',
@@ -869,7 +1381,7 @@ export const testGeminiConnection = async ({
           keySource,
           stageName: 'Gemini vision capability diagnostic',
           timeoutMs: visionBudgetMs,
-          requestFactory: ({ client: sdkClient, model: targetModel, signal }) =>
+          requestFactory: ({ client: sdkClient, model: targetModel, signal, timeoutMs: reqTimeout }) =>
             sdkClient.models.generateContent({
               model: targetModel,
               contents: [
@@ -885,6 +1397,7 @@ export const testGeminiConnection = async ({
               ],
               config: {
                 abortSignal: signal,
+                httpOptions: { timeout: reqTimeout },
                 temperature: 0,
                 maxOutputTokens: 24,
                 responseMimeType: 'application/json',
@@ -919,11 +1432,9 @@ export const testGeminiConnection = async ({
     }
 
     const normalizedModel =
-      modelMeta?.name?.replace(/^models\//, '') || effectiveModel;
+      normalizeModelId(modelMeta?.name) || effectiveModel;
 
-    markKeySuccess(keyDigest, normalizedModel);
-    setCachedModelVerification(keyDigest, effectiveModel, {
-      verified: true,
+    markModelSuccess(keyDigest, normalizedModel, {
       structuredJsonVerified,
       visionVerified,
     });
@@ -951,12 +1462,18 @@ export const testGeminiConnection = async ({
       message: 'Gemini generation verified successfully.',
     };
   } catch (err) {
-    markKeyFailure(keyDigest, err, err?.rawProviderError || err);
+    markKeyOrModelFailure(keyDigest, effectiveModel, err, err?.rawProviderError || err);
     throw err;
   }
 };
 
-const normalizeExecutionKeyPool = ({ apiKey, keySource, keyPool }) => {
+const normalizeExecutionKeyPool = ({
+  apiKey,
+  keySource,
+  keyPool,
+  preferredModel,
+  autoModelSelection = true,
+}) => {
   if (Array.isArray(keyPool) && keyPool.length > 0) {
     return keyPool
       .filter((entry) => typeof entry?.apiKey === 'string' && entry.apiKey.trim())
@@ -964,6 +1481,11 @@ const normalizeExecutionKeyPool = ({ apiKey, keySource, keyPool }) => {
         apiKey: entry.apiKey.trim(),
         keySource: entry.keySource || (idx === 0 ? 'PRIMARY_ENV' : 'BACKUP_CUSTOM'),
         role: entry.role || (idx === 0 ? 'primary' : 'backup'),
+        preferredModel: entry.preferredModel || preferredModel || null,
+        autoModelSelection:
+          typeof entry.autoModelSelection === 'boolean'
+            ? entry.autoModelSelection
+            : autoModelSelection,
       }));
   }
 
@@ -972,101 +1494,20 @@ const normalizeExecutionKeyPool = ({ apiKey, keySource, keyPool }) => {
       apiKey,
       keySource: keySource || 'PRIMARY_ENV',
       role: 'primary',
+      preferredModel: preferredModel || null,
+      autoModelSelection,
     },
   ];
 };
 
-const verifyFallbackModelReadiness = async ({
-  client,
-  keyDigest,
-  effectiveKey,
-  keySource,
-  fallbackModel,
-  primaryModel,
-  stageName,
-  remainingMs,
-  abortSignal,
-}) => {
-  const cached = getCachedModelVerification(keyDigest, fallbackModel);
-  if (cached) {
-    return cached.verified;
-  }
-
-  const metaStart = Date.now();
-  try {
-    const fallbackMeta = await runSingleGeminiAttempt({
-      client,
-      modelName: fallbackModel,
-      effectiveKey,
-      keySource,
-      stageName: `${stageName} fallback readiness check`,
-      timeoutMs: Math.min(5000, Math.max(1500, remainingMs - 2500)),
-      abortSignal,
-      requestFactory: ({ client: sdkClient, model: targetModel }) =>
-        sdkClient.models.get({ model: targetModel }),
-    });
-    if (
-      Array.isArray(fallbackMeta?.supportedActions) &&
-      !fallbackMeta.supportedActions.includes('generateContent')
-    ) {
-      setCachedModelVerification(keyDigest, fallbackModel, {
-        verified: false,
-        errorCode: 'AI_MODEL_UNAVAILABLE',
-      });
-      return false;
-    }
-    return true;
-  } catch (metaErr) {
-    if (metaErr?.code === 'REQUEST_ABORTED' || abortSignal?.aborted) {
-      throw metaErr;
-    }
-    const isPermanentModelOrAuthErr = [
-      'AI_AUTH_ERROR',
-      'AI_PERMISSION_DENIED',
-      'AI_MODEL_UNAVAILABLE',
-    ].includes(metaErr?.code);
-
-    if (isPermanentModelOrAuthErr) {
-      setCachedModelVerification(keyDigest, fallbackModel, {
-        verified: false,
-        errorCode: metaErr.code,
-      });
-      logSafeGeminiAttempt({
-        stage: stageName,
-        keySource,
-        model: fallbackModel,
-        attempt: 'precheck',
-        fallbackUsed: true,
-        requestedModel: primaryModel,
-        result: `FALLBACK_PRECHECK_FAILED(${metaErr.code})`,
-        durationMs: Date.now() - metaStart,
-      });
-      return false;
-    }
-
-    // Transient timeout/503 on metadata check should not block trying the actual fallback generateContent call
-    logSafeGeminiAttempt({
-      stage: stageName,
-      keySource,
-      model: fallbackModel,
-      attempt: 'precheck',
-      fallbackUsed: true,
-      requestedModel: primaryModel,
-      result: `FALLBACK_PRECHECK_TRANSIENT(${metaErr?.code || 'ERROR'})`,
-      durationMs: Date.now() - metaStart,
-    });
-    return true;
-  }
-};
-
 /**
- * Shared execution wrapper for Gemini generateContent calls with:
- * - Primary (.env) -> Backup (User encrypted key) automatic failover with cooldown awareness
- * - Bounded per-attempt timeouts (default 22s) within stage deadline (default 55s)
- * - Limited jittered exponential backoff retry ONLY for transient 503/500/504 errors
- * - Verified fallback model execution when model overload/unavailability requires it
- * - Safe structured diagnostic logging without secrets
- * - Strict client abort cancellation
+ * Unified Automatic Gemini Execution Engine:
+ * - Automatic model discovery per API key (with caching & safe fallback list)
+ * - Priority 1: Primary API key (.env) -> tries preferred model + ALL eligible models (skipping cooldowns)
+ * - Priority 2: Backup API key (MongoDB encrypted) -> tries preferred/healthiest + ALL eligible models
+ * - Never repeats the same (key, model) combination inside one request
+ * - Real per-attempt timeout (default 14s) + SDK abortSignal cancellation + total deadline (default 45s)
+ * - Distinguishes model-scoped 429 vs shared-project 429, 503, 504, 404, 401/403, invalid JSON
  */
 export const executeGeminiGenerateContent = async ({
   apiKey,
@@ -1074,25 +1515,34 @@ export const executeGeminiGenerateContent = async ({
   fallbackModel = env.geminiFallbackModel,
   keySource = 'PRIMARY_ENV',
   keyPool = null,
+  autoModelSelection = true,
   allowModelFallback = true,
+  discoverModels = true,
+  userId = null,
   timeoutMs: timeoutOverride,
+  deadlineAt: deadlineAtOverride = null,
   attemptTimeoutMs: attemptTimeoutOverride = null,
   stageName = 'AI request',
   abortSignal,
   requestFactory,
+  validateParsedResponse = null,
   clientFactory = null,
-  sleepFn = abortableSleep,
-  verifyFallbackCapability = true,
 }) => {
-  const effectiveModel = model || env.geminiModel || 'gemini-3.5-flash';
-  const totalTimeoutMs =
+  const defaultRequestedModel = normalizeModelId(model || env.geminiModel || 'gemini-3.5-flash');
+  const stageStartedAt = Date.now();
+  const requestedTimeoutMs =
     typeof timeoutOverride === 'number' && timeoutOverride > 0
       ? timeoutOverride
-      : Math.min(env.geminiTimeoutMs || DEFAULT_STAGE_TIMEOUT_MS, 70000);
+      : DEFAULT_STAGE_TIMEOUT_MS;
+  const deadlineAt =
+    typeof deadlineAtOverride === 'number' && deadlineAtOverride > 0
+      ? deadlineAtOverride
+      : stageStartedAt + requestedTimeoutMs;
+  const effectiveTotalBudgetMs = Math.max(1, deadlineAt - stageStartedAt);
   const perAttemptCapMs =
     typeof attemptTimeoutOverride === 'number' && attemptTimeoutOverride > 0
-      ? attemptTimeoutOverride
-      : Math.min(SINGLE_ATTEMPT_TIMEOUT_MS, totalTimeoutMs);
+      ? Math.min(attemptTimeoutOverride, effectiveTotalBudgetMs)
+      : Math.min(DEFAULT_ATTEMPT_TIMEOUT_MS, effectiveTotalBudgetMs);
 
   if (abortSignal?.aborted) {
     throw new AppError(
@@ -1103,15 +1553,22 @@ export const executeGeminiGenerateContent = async ({
     );
   }
 
-  const normalizedPool = normalizeExecutionKeyPool({ apiKey, keySource, keyPool });
-  const hasMultipleKeys = normalizedPool.length > 1;
+  const normalizedPool = normalizeExecutionKeyPool({
+    apiKey,
+    keySource,
+    keyPool,
+    preferredModel: model,
+    autoModelSelection,
+  });
 
-  // Separate immediately eligible keys from quota/auth/transient cooldown keys
+  // Order keys: eligible keys first (Primary preferred when eligible), then transient cooldown keys
   const eligiblePool = [];
   const cooldownPool = [];
 
   for (const entry of normalizedPool) {
-    const health = entry.apiKey ? getKeyHealthSnapshot(entry.apiKey) : { eligible: true, status: 'READY' };
+    const health = entry.apiKey
+      ? getKeyHealthSnapshot(entry.apiKey)
+      : { eligible: true, status: 'READY', cooldownRemainingMs: 0 };
     if (health.eligible) {
       eligiblePool.push({ ...entry, health });
     } else {
@@ -1119,8 +1576,6 @@ export const executeGeminiGenerateContent = async ({
     }
   }
 
-  // If primary is in quota cooldown and backup is eligible, skip primary immediately.
-  // If ALL keys are in active QUOTA_EXCEEDED cooldown, fail fast instead of hammering 429 again.
   let executionKeys = eligiblePool;
   if (executionKeys.length === 0) {
     const allQuotaBlocked = cooldownPool.every(
@@ -1132,14 +1587,14 @@ export const executeGeminiGenerateContent = async ({
       );
       const waitSec = Math.max(1, Math.ceil(soonest.health.cooldownRemainingMs / 1000));
       throw new AppError(
-        `Gemini API quota recently exceeded for all available keys. Retry in about ${waitSec}s or verify your backup key in Settings.`,
+        `Gemini API quota exceeded across all configured keys. Retry in about ${waitSec}s or update keys in Settings.`,
         429,
         'AI_RATE_LIMIT',
         {
           errorCategory: 'QUOTA_EXCEEDED',
           details: {
             keySource: soonest.keySource,
-            testedModel: effectiveModel,
+            testedModel: defaultRequestedModel,
             retryAfterSeconds: waitSec,
             errorCode: 'AI_RATE_LIMIT',
             errorCategory: 'QUOTA_EXCEEDED',
@@ -1148,22 +1603,37 @@ export const executeGeminiGenerateContent = async ({
       );
     }
 
-    // Transient or auth cooldown keys sorted by earliest cooldown expiration
+    const allAuthBlocked = cooldownPool.every(
+      (k) => k.health.status === 'INVALID_CREDENTIALS'
+    );
+    if (allAuthBlocked && cooldownPool.length > 0) {
+      throw new AppError(
+        'Configured Gemini API keys failed authentication or permissions. Update valid API credentials in Settings.',
+        401,
+        'AI_AUTH_ERROR',
+        {
+          errorCategory: 'AUTHENTICATION',
+          details: {
+            keySource: cooldownPool[0].keySource,
+            testedModel: defaultRequestedModel,
+            errorCode: 'AI_AUTH_ERROR',
+            errorCategory: 'AUTHENTICATION',
+          },
+        }
+      );
+    }
+
     executionKeys = [...cooldownPool].sort(
       (a, b) => a.health.cooldownRemainingMs - b.health.cooldownRemainingMs
     );
   }
 
-  const deadline = Date.now() + totalTimeoutMs;
-  const candidateModels = buildCandidateModels(
-    effectiveModel,
-    fallbackModel,
-    allowModelFallback
-  );
-
+  const triedPairs = new Set();
   let lastError = null;
   let primaryFailureReason = null;
+  let fallbackFailureReason = null;
   let firstAttemptedSource = null;
+  let firstAttemptedModel = null;
 
   for (let keyIdx = 0; keyIdx < executionKeys.length; keyIdx += 1) {
     const keyEntry = executionKeys[keyIdx];
@@ -1171,131 +1641,223 @@ export const executeGeminiGenerateContent = async ({
     const resolvedSource = keyEntry.keySource;
     if (!firstAttemptedSource) firstAttemptedSource = resolvedSource;
 
+    const remainingBeforeKeyMs = deadlineAt - Date.now();
+    const minKeyStartMs = triedPairs.size > 0 ? MIN_ATTEMPT_BUDGET_MS : 50;
+    if (remainingBeforeKeyMs < minKeyStartMs) {
+      break;
+    }
+
     const { client, effectiveKey, keyDigest } = getClientForKey(
       keyEntry.apiKey,
       resolvedSource,
       clientFactory
     );
 
-    const switchedFromPrimary =
-      keyIdx > 0 || (firstAttemptedSource === 'BACKUP_CUSTOM' && normalizedPool.length > 1);
+    // Only run network models.list() discovery when fresh cache exists OR ample deadline headroom remains;
+    // never let discovery eat into Backup key's remaining attempt budget under tight failover deadlines.
+    let discoveredModels = [];
+    if (discoverModels) {
+      const cachedDiscovery = discoveryCache.get(keyDigest);
+      const hasFreshCache = Boolean(cachedDiscovery && cachedDiscovery.expiresAt > Date.now());
+      const minNetworkDiscoveryHeadroom =
+        keyIdx === 0
+          ? MIN_ATTEMPT_BUDGET_MS + 4000
+          : perAttemptCapMs + 4000;
 
-    // Build model attempt plan per key:
-    // When both Primary & Backup keys exist, try Primary once cleanly (fast failover on quota/overload/timeout),
-    // then let Backup try user's selectedModel first and verified fallbackModel second inside the remaining budget.
-    // When only a single key is configured, allow up to 2 attempts on selectedModel before verified fallbackModel.
-    const modelsToTryForKey =
-      hasMultipleKeys && keyIdx === 0
-        ? [candidateModels[0]]
-        : hasMultipleKeys && keyIdx > 0
-          ? candidateModels.length > 1
-            ? [candidateModels[0], candidateModels[1]]
-            : [candidateModels[0], candidateModels[0]]
-          : candidateModels.length > 1
-            ? [candidateModels[0], candidateModels[0], candidateModels[1]]
-            : [candidateModels[0], candidateModels[0], candidateModels[0]];
+      if (hasFreshCache || remainingBeforeKeyMs >= minNetworkDiscoveryHeadroom) {
+        const discoveryBudgetCap = Math.min(
+          DISCOVERY_TIMEOUT_MS,
+          Math.max(1000, remainingBeforeKeyMs - MIN_ATTEMPT_BUDGET_MS - 1000)
+        );
+        const discoveryResult = await discoverEligibleModelsForKey({
+          apiKey: effectiveKey,
+          keySource: resolvedSource,
+          timeoutMs: discoveryBudgetCap,
+          abortSignal,
+          clientFactory,
+        });
+        discoveredModels = discoveryResult.models || [];
+      } else {
+        discoveredModels = getKeyDiscoverySnapshot(effectiveKey).models || [];
+      }
+    }
 
-    let lastKeyError = null;
+    const remainingAfterDiscoveryMs = deadlineAt - Date.now();
+    if (remainingAfterDiscoveryMs < minKeyStartMs) {
+      break;
+    }
 
-    for (let i = 0; i < modelsToTryForKey.length; i += 1) {
-      const modelForAttempt = modelsToTryForKey[i];
-      const isFallbackModel = modelForAttempt !== effectiveModel;
-      const remainingMs = deadline - Date.now();
+    const preferredForKey = normalizeModelId(
+      keyEntry.preferredModel || model || env.geminiModel || 'gemini-3.5-flash'
+    );
 
-      if (remainingMs < 2000) {
+    const candidateModels = allowModelFallback
+      ? buildOrderedModelsForKey({
+          apiKey: effectiveKey,
+          discoveredModels,
+          preferredModel: preferredForKey,
+          fallbackModel,
+          autoModelSelection: keyEntry.autoModelSelection !== false,
+        })
+      : [preferredForKey].filter(Boolean);
+
+    if (candidateModels.length === 0) {
+      if (keyEntry.role === 'primary') {
+        primaryFailureReason = primaryFailureReason || 'NO_ELIGIBLE_MODELS';
+      }
+      continue;
+    }
+
+    // Cap per-key exploration so Primary leaves real remaining time for Backup when Backup is configured
+    const maxModelsForKey = hasNextKey ? Math.min(candidateModels.length, 4) : candidateModels.length;
+
+    for (let i = 0; i < maxModelsForKey; i += 1) {
+      const modelForAttempt = candidateModels[i];
+      if (!firstAttemptedModel) firstAttemptedModel = modelForAttempt;
+
+      const pairKey = `${keyDigest}:${modelForAttempt}`;
+      if (triedPairs.has(pairKey)) {
+        continue;
+      }
+
+      const remainingMs = deadlineAt - Date.now();
+      const minRequiredMs = triedPairs.size === 0 ? 50 : MIN_ATTEMPT_BUDGET_MS;
+      if (remainingMs < minRequiredMs) {
         break;
       }
 
-      if (isFallbackModel && verifyFallbackCapability) {
-        const ready = await verifyFallbackModelReadiness({
-          client,
-          keyDigest,
-          effectiveKey,
-          keySource: resolvedSource,
-          fallbackModel: modelForAttempt,
-          primaryModel: effectiveModel,
-          stageName,
-          remainingMs,
-          abortSignal,
-        });
-        if (!ready) {
+      // Reserve enough time for Backup key attempt when Primary already failed >= 1 model
+      let stepAttemptCapMs = perAttemptCapMs;
+      if (hasNextKey && i >= 1) {
+        const backupReserveMs = Math.min(
+          perAttemptCapMs,
+          Math.max(MIN_ATTEMPT_BUDGET_MS + 2500, Math.floor(effectiveTotalBudgetMs * 0.3))
+        );
+        if (remainingMs < backupReserveMs + MIN_ATTEMPT_BUDGET_MS) {
           break;
         }
+        stepAttemptCapMs = Math.min(
+          perAttemptCapMs,
+          Math.max(MIN_ATTEMPT_BUDGET_MS, remainingMs - backupReserveMs)
+        );
       }
 
-      const afterRemainingMs = deadline - Date.now();
-      if (afterRemainingMs < 1500) {
+      triedPairs.add(pairKey);
+
+      const isFallbackModel = modelForAttempt !== firstAttemptedModel;
+      const switchedFromPrimary =
+        resolvedSource === 'BACKUP_CUSTOM' &&
+        normalizedPool.some((k) => k.role === 'primary');
+
+      const remainingNowMs = deadlineAt - Date.now();
+      if (remainingNowMs < minRequiredMs) {
         break;
       }
 
-      const moreWorkRemains = i < modelsToTryForKey.length - 1 || hasNextKey;
-      const perAttemptTimeoutMs = moreWorkRemains
-        ? Math.min(afterRemainingMs, perAttemptCapMs)
-        : afterRemainingMs;
-
+      const attemptTimeoutMs = Math.min(remainingNowMs, stepAttemptCapMs);
       const attemptStart = Date.now();
+
       try {
-        const response = await runSingleGeminiAttempt({
+        const rawResponse = await runSingleGeminiAttempt({
           client,
           modelName: modelForAttempt,
           effectiveKey,
           keySource: resolvedSource,
           stageName,
-          timeoutMs: perAttemptTimeoutMs,
+          timeoutMs: attemptTimeoutMs,
           abortSignal,
           requestFactory,
         });
 
+        // Optional response/JSON validation INSIDE the failover loop so invalid JSON cleanly switches model!
+        let parsedOrValidated = null;
+        if (typeof validateParsedResponse === 'function') {
+          try {
+            parsedOrValidated = validateParsedResponse(rawResponse);
+          } catch (validationErr) {
+            const mappedValidationErr =
+              validationErr instanceof AppError
+                ? validationErr
+                : new AppError(
+                    'AI returned malformed structured data.',
+                    502,
+                    'AI_MALFORMED_RESPONSE',
+                    { errorCategory: 'MALFORMED_RESPONSE' }
+                  );
+            throw mappedValidationErr;
+          }
+        }
+
         const durationMs = Date.now() - attemptStart;
-        markKeySuccess(keyDigest, modelForAttempt);
-        setCachedModelVerification(keyDigest, modelForAttempt, { verified: true });
+        markModelSuccess(keyDigest, modelForAttempt);
+
+        const switchReason = switchedFromPrimary
+          ? primaryFailureReason || 'PRIMARY_FAILOVER'
+          : isFallbackModel
+            ? fallbackFailureReason || 'MODEL_FAILOVER'
+            : null;
 
         logSafeGeminiAttempt({
           stage: stageName,
           keySource: resolvedSource,
           model: modelForAttempt,
-          attempt: `${i + 1}/${modelsToTryForKey.length}`,
+          attempt: `${i + 1}/${maxModelsForKey}`,
           switchedFrom: switchedFromPrimary && firstAttemptedSource !== resolvedSource
             ? firstAttemptedSource
             : null,
-          fallbackUsed: isFallbackModel,
-          requestedModel: effectiveModel,
+          fallbackUsed: isFallbackModel || switchedFromPrimary,
+          requestedModel: firstAttemptedModel,
           result: 'SUCCESS',
           durationMs,
         });
 
-        if (response && typeof response === 'object') {
-          Object.defineProperty(response, AI_META_SYMBOL, {
-            value: {
-              stage: stageName,
-              keySource: resolvedSource,
-              switchedFromPrimary:
-                resolvedSource === 'BACKUP_CUSTOM' && normalizedPool.some((k) => k.role === 'primary'),
-              primaryFailureReason,
-              requestedModel: effectiveModel,
-              modelUsed: modelForAttempt,
-              fallbackUsed: isFallbackModel,
-              attempts: i + 1,
-              durationMs,
-            },
+        const telemetry = {
+          stage: stageName,
+          keySource: resolvedSource,
+          switchedFromPrimary,
+          primaryFailureReason,
+          switchReason,
+          requestedModel: firstAttemptedModel,
+          modelUsed: modelForAttempt,
+          fallbackUsed: isFallbackModel,
+          attempts: triedPairs.size,
+          durationMs,
+        };
+
+        recordRuntimeTelemetry(userId || 'global', telemetry);
+
+        const returnObj = parsedOrValidated !== null ? parsedOrValidated : rawResponse;
+        if (returnObj && typeof returnObj === 'object') {
+          Object.defineProperty(returnObj, AI_META_SYMBOL, {
+            value: telemetry,
+            enumerable: false,
+            configurable: true,
+          });
+        }
+        if (
+          parsedOrValidated === null &&
+          rawResponse &&
+          typeof rawResponse === 'object'
+        ) {
+          Object.defineProperty(rawResponse, AI_META_SYMBOL, {
+            value: telemetry,
             enumerable: false,
             configurable: true,
           });
         }
 
-        return response;
+        return returnObj;
       } catch (mappedErr) {
         lastError = mappedErr;
-        lastKeyError = mappedErr;
         const durationMs = Date.now() - attemptStart;
 
         logSafeGeminiAttempt({
           stage: stageName,
           keySource: resolvedSource,
           model: modelForAttempt,
-          attempt: `${i + 1}/${modelsToTryForKey.length}`,
-          fallbackUsed: isFallbackModel,
-          requestedModel: effectiveModel,
+          attempt: `${i + 1}/${maxModelsForKey}`,
+          fallbackUsed: isFallbackModel || switchedFromPrimary,
+          requestedModel: firstAttemptedModel,
           result: mappedErr?.code || 'ERROR',
           durationMs,
         });
@@ -1304,102 +1866,56 @@ export const executeGeminiGenerateContent = async ({
           throw mappedErr;
         }
 
-        if (
-          ['AI_AUTH_ERROR', 'AI_PERMISSION_DENIED', 'AI_MODEL_UNAVAILABLE'].includes(
-            mappedErr?.code
-          )
-        ) {
-          setCachedModelVerification(keyDigest, modelForAttempt, {
-            verified: false,
-            errorCode: mappedErr.code,
-          });
-        }
-
         if (mappedErr?.code === 'AI_INVALID_REQUEST') {
           throw mappedErr;
         }
 
-        if (mappedErr?.code === 'AI_RATE_LIMIT') {
-          // Immediately mark key in quota cooldown and switch to backup key if available
-          markKeyFailure(keyDigest, mappedErr, mappedErr.rawProviderError || mappedErr);
-          if (keyEntry.role === 'primary') {
-            primaryFailureReason = mappedErr.code;
-          }
+        const failureResult = markKeyOrModelFailure(
+          keyDigest,
+          modelForAttempt,
+          mappedErr,
+          mappedErr?.rawProviderError || mappedErr
+        );
+
+        if (keyEntry.role === 'primary') {
+          primaryFailureReason = mappedErr.code;
+        } else {
+          fallbackFailureReason = mappedErr.code;
+        }
+        if (!fallbackFailureReason) {
+          fallbackFailureReason = mappedErr.code;
+        }
+
+        if (failureResult.keyBlocked) {
+          // Project-wide quota or invalid key credentials -> immediately move to next key without probing remaining models on this key
           break;
         }
-
-        if (
-          mappedErr?.code === 'AI_AUTH_ERROR' ||
-          mappedErr?.code === 'AI_PERMISSION_DENIED'
-        ) {
-          markKeyFailure(keyDigest, mappedErr, mappedErr.rawProviderError || mappedErr);
-          if (keyEntry.role === 'primary') {
-            primaryFailureReason = mappedErr.code;
-          }
-          break;
-        }
-
-        if (mappedErr?.code === 'AI_MODEL_UNAVAILABLE') {
-          // If this key has a fallback model next, try fallback model on same key; otherwise try backup key (different Google project)
-          const hasFallbackNextOnSameKey =
-            i + 1 < modelsToTryForKey.length && modelsToTryForKey[i + 1] !== modelForAttempt;
-          if (!hasFallbackNextOnSameKey) {
-            if (keyEntry.role === 'primary') {
-              primaryFailureReason = mappedErr.code;
-            }
-            break;
-          }
-          continue;
-        }
-
-        if (!isRetryableTransientError(mappedErr)) {
-          throw mappedErr;
-        }
-
-        // Transient error (503/500/504)
-        if (i === modelsToTryForKey.length - 1) {
-          markKeyFailure(keyDigest, mappedErr, mappedErr.rawProviderError || mappedErr);
-          if (keyEntry.role === 'primary') {
-            primaryFailureReason = mappedErr.code;
-          }
-          break;
-        }
-
-        const nextRemainingMs = deadline - Date.now();
-        const baseDelayMs = 600 * 2 ** i;
-        const jitterMs = Math.floor(Math.random() * 250);
-        const backoffMs = Math.min(2000, baseDelayMs + jitterMs);
-
-        if (nextRemainingMs <= backoffMs + 3000) {
-          const nextModel = modelsToTryForKey[i + 1];
-          if (nextModel !== modelForAttempt && nextRemainingMs >= 4000) {
-            continue;
-          }
-          markKeyFailure(keyDigest, mappedErr, mappedErr.rawProviderError || mappedErr);
-          if (keyEntry.role === 'primary') {
-            primaryFailureReason = mappedErr.code;
-          }
-          break;
-        }
-
-        await sleepFn(backoffMs, abortSignal);
       }
     }
 
-    if (!hasNextKey || !isRecoverableForBackupKey(lastKeyError)) {
-      break;
-    }
-
-    const remainingBeforeBackupMs = deadline - Date.now();
-    if (remainingBeforeBackupMs < 1500) {
+    if (!hasNextKey) {
       break;
     }
   }
 
+  recordRuntimeTelemetry(userId || 'global', {
+    stage: stageName,
+    keySource: firstAttemptedSource || 'NONE',
+    switchedFromPrimary: false,
+    primaryFailureReason: lastError?.code || 'AI_UNAVAILABLE',
+    switchReason: lastError?.code || 'AI_UNAVAILABLE',
+    requestedModel: firstAttemptedModel || defaultRequestedModel,
+    modelUsed: null,
+    fallbackUsed: false,
+    attempts: triedPairs.size,
+    errorCode: lastError?.code || 'AI_TIMEOUT',
+    errorMessage: lastError?.message || null,
+  });
+
   throw (
     lastError ||
     new AppError(
-      `${stageName} timed out waiting for Gemini model "${effectiveModel}". Please retry.`,
+      `${stageName} could not complete because all configured Gemini keys and eligible models failed or timed out. Please retry.`,
       504,
       'AI_TIMEOUT',
       { errorCategory: 'TIMEOUT' }
@@ -1408,8 +1924,8 @@ export const executeGeminiGenerateContent = async ({
 };
 
 /**
- * Execute a structured-JSON multimodal Gemini call with timeout, safe error mapping,
- * and Primary -> Backup API key failover & model fallback resolution.
+ * Execute a structured-JSON multimodal Gemini call with Automatic Discovery,
+ * Multi-Model Failover, Primary->Backup Key Failover, and Strict Response Parsing.
  */
 export const generateStructuredVisionJSON = async ({
   imageBuffer,
@@ -1423,7 +1939,11 @@ export const generateStructuredVisionJSON = async ({
   fallbackModel = env.geminiFallbackModel,
   keySource = 'PRIMARY_ENV',
   keyPool = null,
+  autoModelSelection = true,
+  discoverModels = true,
+  userId = null,
   timeoutMs,
+  deadlineAt = null,
   attemptTimeoutMs = null,
   stageName = 'AI image analysis',
   abortSignal,
@@ -1447,18 +1967,22 @@ export const generateStructuredVisionJSON = async ({
 
   const base64Image = imageBuffer.toString('base64');
 
-  const response = await executeGeminiGenerateContent({
+  return executeGeminiGenerateContent({
     apiKey,
     model,
     fallbackModel,
     keySource,
     keyPool,
+    autoModelSelection,
+    discoverModels,
+    userId,
     timeoutMs,
+    deadlineAt,
     attemptTimeoutMs,
     stageName,
     abortSignal,
     clientFactory,
-    requestFactory: ({ client, model: effectiveModel, signal }) =>
+    requestFactory: ({ client, model: effectiveModel, signal, timeoutMs: reqTimeout }) =>
       client.models.generateContent({
         model: effectiveModel,
         contents: [
@@ -1474,50 +1998,45 @@ export const generateStructuredVisionJSON = async ({
         ],
         config: {
           abortSignal: signal,
+          httpOptions: { timeout: reqTimeout },
           systemInstruction,
           responseMimeType: 'application/json',
           responseSchema,
           temperature,
         },
       }),
+    validateParsedResponse: (response) => {
+      const rawText = response?.text;
+      if (!rawText || typeof rawText !== 'string') {
+        throw new AppError(
+          'AI returned an empty response.',
+          502,
+          'AI_MALFORMED_RESPONSE',
+          { errorCategory: 'MALFORMED_RESPONSE' }
+        );
+      }
+
+      try {
+        const parsed = JSON.parse(stripJsonCodeFence(rawText));
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error('Non-object JSON');
+        }
+        return parsed;
+      } catch {
+        throw new AppError(
+          'AI returned malformed structured data.',
+          502,
+          'AI_MALFORMED_RESPONSE',
+          { errorCategory: 'MALFORMED_RESPONSE' }
+        );
+      }
+    },
   });
-
-  const rawText = response?.text;
-  if (!rawText || typeof rawText !== 'string') {
-    throw new AppError(
-      'AI returned an empty response.',
-      502,
-      'AI_MALFORMED_RESPONSE',
-      { errorCategory: 'MALFORMED_RESPONSE' }
-    );
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(stripJsonCodeFence(rawText));
-  } catch {
-    throw new AppError(
-      'AI returned malformed structured data.',
-      502,
-      'AI_MALFORMED_RESPONSE',
-      { errorCategory: 'MALFORMED_RESPONSE' }
-    );
-  }
-
-  if (parsed && typeof parsed === 'object' && response?.[AI_META_SYMBOL]) {
-    Object.defineProperty(parsed, AI_META_SYMBOL, {
-      value: response[AI_META_SYMBOL],
-      enumerable: false,
-      configurable: true,
-    });
-  }
-
-  return parsed;
 };
 
 /**
- * Execute a conversational text Gemini call with system instructions and chat history,
- * reusing Primary -> Backup API key failover, timeouts, and error sanitization.
+ * Execute a conversational text Gemini call with Automatic Discovery, Multi-Model
+ * Failover, Primary->Backup Key Failover, and Error Sanitization.
  */
 export const generateContextualChatReply = async ({
   systemInstruction,
@@ -1528,49 +2047,60 @@ export const generateContextualChatReply = async ({
   fallbackModel = env.geminiFallbackModel,
   keySource = 'PRIMARY_ENV',
   keyPool = null,
+  autoModelSelection = true,
+  discoverModels = true,
+  userId = null,
   timeoutMs,
+  deadlineAt = null,
   attemptTimeoutMs = null,
   stageName = 'AI Context Chat',
   abortSignal,
   clientFactory = null,
   onTelemetry = null,
 }) => {
-  const response = await executeGeminiGenerateContent({
+  const validated = await executeGeminiGenerateContent({
     apiKey,
     model,
     fallbackModel,
     keySource,
     keyPool,
+    autoModelSelection,
+    discoverModels,
+    userId,
     timeoutMs,
+    deadlineAt,
     attemptTimeoutMs,
     stageName,
     abortSignal,
     clientFactory,
-    requestFactory: ({ client, model: effectiveModel, signal }) =>
+    requestFactory: ({ client, model: effectiveModel, signal, timeoutMs: reqTimeout }) =>
       client.models.generateContent({
         model: effectiveModel,
         contents,
         config: {
           abortSignal: signal,
+          httpOptions: { timeout: reqTimeout },
           systemInstruction,
           temperature,
         },
       }),
+    validateParsedResponse: (response) => {
+      const replyText = response?.text;
+      if (!replyText || typeof replyText !== 'string' || !replyText.trim()) {
+        throw new AppError(
+          'AI returned an empty chat response.',
+          502,
+          'AI_MALFORMED_RESPONSE',
+          { errorCategory: 'MALFORMED_RESPONSE' }
+        );
+      }
+      return { text: replyText.trim() };
+    },
   });
 
-  const replyText = response?.text;
-  if (!replyText || typeof replyText !== 'string' || !replyText.trim()) {
-    throw new AppError(
-      'AI returned an empty chat response.',
-      502,
-      'AI_MALFORMED_RESPONSE',
-      { errorCategory: 'MALFORMED_RESPONSE' }
-    );
+  if (typeof onTelemetry === 'function' && validated?.[AI_META_SYMBOL]) {
+    onTelemetry(validated[AI_META_SYMBOL]);
   }
 
-  if (typeof onTelemetry === 'function' && response?.[AI_META_SYMBOL]) {
-    onTelemetry(response[AI_META_SYMBOL]);
-  }
-
-  return replyText.trim();
+  return validated.text;
 };

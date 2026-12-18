@@ -8,8 +8,14 @@ import env from '../../config/env.js';
 import User from '../../models/User.js';
 import AppError from '../../utils/AppError.js';
 import {
+  buildOrderedModelsForKey,
   clearKeyCooldownForKey,
+  discoverEligibleModelsForKey,
+  getBaselineModelCatalog,
+  getKeyDiscoverySnapshot,
   getKeyHealthSnapshot,
+  getLastRuntimeTelemetry,
+  isCompatibleGeminiModel,
   testGeminiConnection,
 } from '../ai/geminiService.js';
 import { verifyCloudinaryConnection } from '../cloudinary/cloudinaryService.js';
@@ -22,23 +28,37 @@ import {
   isKeyEncryptionConfigured,
 } from './keyCryptoService.js';
 
-export const getSupportedGeminiModels = () => {
-  const models = [...SUPPORTED_GEMINI_MODELS];
-  const backendDefault = env.geminiModel || 'gemini-3.5-flash';
-  if (!models.some((m) => m.id === backendDefault)) {
-    models.unshift({
-      id: backendDefault,
-      label: backendDefault,
-      description: 'Backend-configured Gemini default model',
-    });
-  }
-  return models;
+const formatModelLabel = (modelId) => {
+  const known = SUPPORTED_GEMINI_MODELS.find((m) => m.id === modelId);
+  if (known) return known;
+  const readable = String(modelId || '')
+    .split('-')
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : part))
+    .join(' ');
+  return {
+    id: modelId,
+    label: readable,
+    description: 'Discovered generateContent-compatible Gemini model',
+  };
 };
 
-const resolveEffectiveModelForUser = (user) => {
-  const supportedIds = getSupportedGeminiModels().map((m) => m.id);
+export const getSupportedGeminiModels = (extraModelIds = []) => {
+  const mergedIds = Array.from(
+    new Set([
+      ...getBaselineModelCatalog(),
+      ...(Array.isArray(extraModelIds) ? extraModelIds : []),
+    ])
+  ).filter((id) => isCompatibleGeminiModel(id));
+
+  return mergedIds.map(formatModelLabel);
+};
+
+const isAutoModelSelectionEnabled = (user) =>
+  user?.llmSettings?.autoModelSelection !== false;
+
+const resolveEffectivePreferredModelForUser = (user) => {
   const selected = user?.llmSettings?.model;
-  if (selected && supportedIds.includes(selected)) {
+  if (selected && isCompatibleGeminiModel(selected)) {
     return selected;
   }
   return env.geminiModel || 'gemini-3.5-flash';
@@ -98,8 +118,9 @@ const selectActiveKeyFromPair = ({ primaryKey, backupKey }) => {
 
 const formatSafeUserLlmSettings = (user, keyMeta = null) => {
   const hasCustomKey = Boolean(user?.llmSettings?.customGeminiKeyLast4);
+  const autoModelSelection = isAutoModelSelectionEnabled(user);
   const selectedModel = user?.llmSettings?.model || null;
-  const effectiveModel = resolveEffectiveModelForUser(user);
+  const effectiveModel = resolveEffectivePreferredModelForUser(user);
   const selectionAdjusted = Boolean(selectedModel && selectedModel !== effectiveModel);
   const resolvedSource =
     keyMeta?.activeKeySource ||
@@ -107,6 +128,7 @@ const formatSafeUserLlmSettings = (user, keyMeta = null) => {
 
   return {
     provider: user?.llmSettings?.provider || 'google-gemini',
+    autoModelSelection,
     selectedModel,
     effectiveModel,
     selectionAdjusted,
@@ -122,8 +144,8 @@ const formatSafeUserLlmSettings = (user, keyMeta = null) => {
 };
 
 /**
- * Resolves the Primary (.env) -> Backup (User Encrypted Custom) Gemini key pool and model
- * strictly for one authenticated user. Never mixes another user's encrypted backup key.
+ * Resolves Primary (.env) -> Backup (Encrypted User Key) dual key pool, auto/manual model settings,
+ * and authenticated user scoping for every AI workflow.
  */
 export const resolveEffectiveGeminiConfigForUser = async (userId) => {
   const user = await User.findById(userId)
@@ -134,11 +156,13 @@ export const resolveEffectiveGeminiConfigForUser = async (userId) => {
     throw new AppError('Authenticated user not found.', 404, 'USER_NOT_FOUND');
   }
 
-  const effectiveModel = resolveEffectiveModelForUser(user);
-  const fallbackModel = env.geminiFallbackModel || null;
+  const autoModelSelection = isAutoModelSelectionEnabled(user);
+  const preferredBackupModel = user?.llmSettings?.model || null;
+  const effectiveModel = resolveEffectivePreferredModelForUser(user);
+  const primaryPreferredModel = env.geminiModel || 'gemini-3.5-flash';
+  const fallbackModel = env.geminiFallbackModel || 'gemini-3.5-flash-lite';
   const { primaryKey, backupKey, backupDecryptionError } = resolvePrimaryAndBackupForUser(user);
 
-  // If no primary backend key exists and the user's only saved key failed decryption, surface clear error
   if (!primaryKey && backupDecryptionError) {
     throw backupDecryptionError;
   }
@@ -149,6 +173,8 @@ export const resolveEffectiveGeminiConfigForUser = async (userId) => {
       apiKey: primaryKey,
       keySource: 'PRIMARY_ENV',
       role: 'primary',
+      preferredModel: primaryPreferredModel,
+      autoModelSelection: true,
     });
   }
   if (backupKey) {
@@ -156,30 +182,34 @@ export const resolveEffectiveGeminiConfigForUser = async (userId) => {
       apiKey: backupKey,
       keySource: 'BACKUP_CUSTOM',
       role: 'backup',
+      preferredModel: preferredBackupModel || primaryPreferredModel,
+      autoModelSelection,
     });
   }
 
   const { activeKey, activeKeySource } = selectActiveKeyFromPair({ primaryKey, backupKey });
 
   return {
+    userId: user._id.toString(),
     apiKey: activeKey,
     primaryKey,
     backupKey,
     keyPool,
     model: effectiveModel,
     fallbackModel,
+    autoModelSelection,
     keySource: activeKeySource,
     backupDecryptionWarning: backupDecryptionError ? backupDecryptionError.message : null,
   };
 };
 
 /**
- * Builds complete live system status, MongoDB state, Primary/Backup Gemini key health,
- * and safe user LLM settings (never exposing secret keys).
+ * Builds complete live system status, MongoDB state, Primary/Backup key discovery & health,
+ * latest runtime telemetry, and safe user LLM settings without exposing API keys.
  */
 export const getSystemAndUserSettings = async (
   userId,
-  { refreshCloudinary = false } = {}
+  { refreshCloudinary = false, refreshDiscovery = false } = {}
 ) => {
   const user = await User.findById(userId)
     .select('+llmSettings.customGeminiKeyEncrypted')
@@ -201,7 +231,54 @@ export const getSystemAndUserSettings = async (
     hasEncryptedBackup,
   } = resolvePrimaryAndBackupForUser(user);
 
+  // Trigger non-blocking cached/fast discovery on refresh or initial cache miss (max 4s, never fails settings load)
+  await Promise.all([
+    primaryKey
+      ? discoverEligibleModelsForKey({
+          apiKey: primaryKey,
+          keySource: 'PRIMARY_ENV',
+          forceRefresh: refreshDiscovery || refreshCloudinary,
+          timeoutMs: 4000,
+        }).catch(() => null)
+      : Promise.resolve(),
+    backupKey
+      ? discoverEligibleModelsForKey({
+          apiKey: backupKey,
+          keySource: 'BACKUP_CUSTOM',
+          forceRefresh: refreshDiscovery || refreshCloudinary,
+          timeoutMs: 4000,
+        }).catch(() => null)
+      : Promise.resolve(),
+  ]);
+
+  const primaryDiscovery = getKeyDiscoverySnapshot(primaryKey);
+  const backupDiscovery = getKeyDiscoverySnapshot(backupKey);
   const selection = selectActiveKeyFromPair({ primaryKey, backupKey });
+
+  const autoModelSelection = isAutoModelSelectionEnabled(user);
+  const primaryPreferred = env.geminiModel || 'gemini-3.5-flash';
+  const backupPreferred = user?.llmSettings?.model || null;
+
+  const primaryOrdered = primaryKey
+    ? buildOrderedModelsForKey({
+        apiKey: primaryKey,
+        discoveredModels: primaryDiscovery.models,
+        preferredModel: primaryPreferred,
+        fallbackModel: env.geminiFallbackModel,
+        autoModelSelection: true,
+      })
+    : [];
+
+  const backupOrdered = backupKey
+    ? buildOrderedModelsForKey({
+        apiKey: backupKey,
+        discoveredModels: backupDiscovery.models,
+        preferredModel: backupPreferred || primaryPreferred,
+        fallbackModel: env.geminiFallbackModel,
+        autoModelSelection,
+      })
+    : [];
+
   const primaryHealth = selection.primaryHealth;
   const backupHealth = backupDecryptionError
     ? {
@@ -211,9 +288,15 @@ export const getSystemAndUserSettings = async (
         lastErrorCode: 'DECRYPTION_FAILED',
         lastErrorCategory: 'DECRYPTION_FAILED',
         lastCheckedAt: null,
+        lastModel: null,
         message: backupDecryptionError.message,
       }
     : selection.backupHealth;
+
+  const discoveredUnion = Array.from(
+    new Set([...primaryDiscovery.models, ...backupDiscovery.models])
+  );
+  const lastRuntime = getLastRuntimeTelemetry(user._id.toString());
 
   return {
     infrastructure: {
@@ -237,30 +320,70 @@ export const getSystemAndUserSettings = async (
       provider: 'google-gemini',
       providerLabel: 'Google Gemini',
       backendKeyConfigured: Boolean(env.geminiApiKey),
-      backendDefaultModel: env.geminiModel || 'gemini-3.5-flash',
+      backendDefaultModel: primaryPreferred,
       fallbackModel: env.geminiFallbackModel || null,
-      fallbackConfigured: Boolean(
-        env.geminiFallbackModel &&
-          getSupportedGeminiModels().some((m) => m.id === env.geminiFallbackModel)
-      ),
+      fallbackConfigured: Boolean(env.geminiFallbackModel),
       activeKeySource: selection.activeKeySource,
+      autoModelSelection,
+      timeouts: {
+        attemptTimeoutMs: env.geminiAttemptTimeoutMs,
+        stageTimeoutMs: env.geminiTimeoutMs,
+        batchTimeoutMs: env.geminiBatchTimeoutMs,
+      },
       primaryKeyStatus: {
         configured: Boolean(primaryKey),
         keySource: 'PRIMARY_ENV',
-        label: 'Primary Key (.env)',
+        label: 'Primary API (.env)',
+        preferredModel: primaryPreferred,
+        autoModelSelection: true,
+        eligibleModelCount: primaryDiscovery.eligibleModelCount,
+        eligibleModels: primaryDiscovery.eligibleModels,
+        discoverySource: primaryDiscovery.source,
+        activeModel: primaryOrdered[0] || primaryPreferred,
         ...primaryHealth,
       },
       backupKeyStatus: {
         configured: Boolean(user?.llmSettings?.customGeminiKeyLast4 || hasEncryptedBackup),
         keySource: 'BACKUP_CUSTOM',
-        label: 'Backup Key (Encrypted MongoDB)',
+        label: 'Backup API (Settings)',
         maskedKey: user?.llmSettings?.customGeminiKeyLast4
           ? formatMaskedKey(user.llmSettings.customGeminiKeyLast4)
           : null,
+        preferredModel: backupPreferred,
+        autoModelSelection,
+        eligibleModelCount: backupDiscovery.eligibleModelCount,
+        eligibleModels: backupDiscovery.eligibleModels,
+        discoverySource: backupDiscovery.source,
+        activeModel: backupOrdered[0] || backupPreferred || primaryPreferred,
         ...backupHealth,
       },
+      runtime: lastRuntime
+        ? {
+            activeKeySource: lastRuntime.keySource,
+            requestedModel: lastRuntime.requestedModel || null,
+            lastModelUsed: lastRuntime.modelUsed || null,
+            fallbackUsed: Boolean(lastRuntime.fallbackUsed || lastRuntime.switchedFromPrimary),
+            switchedFromPrimary: Boolean(lastRuntime.switchedFromPrimary),
+            switchReason: lastRuntime.switchReason || lastRuntime.primaryFailureReason || null,
+            errorCode: lastRuntime.errorCode || null,
+            errorMessage: lastRuntime.errorMessage || null,
+            attempts: lastRuntime.attempts || null,
+            updatedAt: lastRuntime.updatedAt || null,
+          }
+        : {
+            activeKeySource: selection.activeKeySource,
+            requestedModel: resolveEffectivePreferredModelForUser(user),
+            lastModelUsed: null,
+            fallbackUsed: false,
+            switchedFromPrimary: false,
+            switchReason: null,
+            errorCode: null,
+            errorMessage: null,
+            attempts: null,
+            updatedAt: null,
+          },
       supportedProviders: SUPPORTED_LLM_PROVIDERS,
-      supportedModels: getSupportedGeminiModels(),
+      supportedModels: getSupportedGeminiModels(discoveredUnion),
       fallbackChain: env.geminiFallbackModel ? [env.geminiFallbackModel] : [],
       encryptionConfigured: encryptionStatus.configured,
       encryptionMode: encryptionStatus.mode,
@@ -272,10 +395,11 @@ export const getSystemAndUserSettings = async (
 };
 
 /**
- * Validates and saves user LLM provider, model selection, and optionally an encrypted custom Gemini API key.
+ * Validates and saves user LLM provider, autoModelSelection, optional preferred model,
+ * and/or encrypted backup Gemini API key.
  */
 export const updateUserLlmSettings = async (userId, payload = {}) => {
-  const { provider, model, customGeminiKey } = payload;
+  const { provider, model, autoModelSelection, customGeminiKey } = payload;
 
   const updates = {};
 
@@ -291,19 +415,29 @@ export const updateUserLlmSettings = async (userId, payload = {}) => {
     updates['llmSettings.provider'] = provider;
   }
 
+  if (autoModelSelection !== undefined) {
+    if (typeof autoModelSelection !== 'boolean') {
+      throw new AppError(
+        'autoModelSelection must be a boolean.',
+        400,
+        'INVALID_SETTINGS_UPDATE'
+      );
+    }
+    updates['llmSettings.autoModelSelection'] = autoModelSelection;
+  }
+
   if (model !== undefined) {
-    if (model === null || model === '') {
+    if (model === null || model === '' || model === 'auto') {
       updates['llmSettings.model'] = null;
     } else {
-      const supportedModelIds = getSupportedGeminiModels().map((m) => m.id);
-      if (!supportedModelIds.includes(model)) {
+      if (typeof model !== 'string' || !isCompatibleGeminiModel(model)) {
         throw new AppError(
-          `Unsupported Gemini model "${model}". Select one of the verified supported models.`,
+          `Unsupported or incompatible Gemini model "${model}".`,
           400,
           'UNSUPPORTED_MODEL'
         );
       }
-      updates['llmSettings.model'] = model;
+      updates['llmSettings.model'] = model.trim().replace(/^models\//i, '');
     }
   }
 
@@ -323,7 +457,7 @@ export const updateUserLlmSettings = async (userId, payload = {}) => {
 
     if (!isKeyEncryptionConfigured()) {
       throw new AppError(
-        'Cannot save custom API key because no valid server encryption secret (JWT_SECRET or SETTINGS_ENCRYPTION_KEY) is configured. Plaintext storage is never permitted.',
+        'Cannot save backup API key because no valid server encryption secret (JWT_SECRET or SETTINGS_ENCRYPTION_KEY) is configured. Plaintext storage is never permitted.',
         503,
         'ENCRYPTION_NOT_CONFIGURED'
       );
@@ -340,7 +474,7 @@ export const updateUserLlmSettings = async (userId, payload = {}) => {
 
   if (Object.keys(updates).length === 0) {
     throw new AppError(
-      'Provide provider, model, or customGeminiKey to update settings.',
+      'Provide provider, autoModelSelection, model, or customGeminiKey to update settings.',
       400,
       'INVALID_SETTINGS_UPDATE'
     );
@@ -356,12 +490,13 @@ export const updateUserLlmSettings = async (userId, payload = {}) => {
     throw new AppError('Authenticated user not found.', 404, 'USER_NOT_FOUND');
   }
 
-  return getSystemAndUserSettings(userId);
+  return getSystemAndUserSettings(userId, { refreshDiscovery: true });
 };
 
 /**
- * Tests either a newly supplied API key (without saving), the user's saved encrypted key,
- * or the backend default key against the real Gemini API.
+ * Tests either a newly supplied API key (without saving), the Primary (.env) key,
+ * or the user's saved encrypted Backup key against the real Gemini API.
+ * Never falls back silently to the other key on failure.
  */
 export const testActiveGeminiKey = async (userId, { apiKey, model, keyTarget = 'auto' } = {}) => {
   const user = await User.findById(userId)
@@ -370,19 +505,6 @@ export const testActiveGeminiKey = async (userId, { apiKey, model, keyTarget = '
 
   if (!user) {
     throw new AppError('Authenticated user not found.', 404, 'USER_NOT_FOUND');
-  }
-
-  let effectiveModel = resolveEffectiveModelForUser(user);
-  if (model !== undefined && model !== null && String(model).trim() !== '') {
-    const supportedModelIds = getSupportedGeminiModels().map((m) => m.id);
-    if (!supportedModelIds.includes(model)) {
-      throw new AppError(
-        `Unsupported Gemini model "${model}". Select one of the verified supported models.`,
-        400,
-        'UNSUPPORTED_MODEL'
-      );
-    }
-    effectiveModel = model;
   }
 
   const {
@@ -421,7 +543,6 @@ export const testActiveGeminiKey = async (userId, { apiKey, model, keyTarget = '
     keyToTest = backupKey;
     testedSource = 'BACKUP_CUSTOM';
   } else {
-    // 'auto' — test whichever key is currently active in Primary -> Backup priority
     const selected = selectActiveKeyFromPair({ primaryKey, backupKey });
     if (selected.activeKeySource === 'BACKUP_CUSTOM') {
       if (backupDecryptionError) throw backupDecryptionError;
@@ -441,6 +562,34 @@ export const testActiveGeminiKey = async (userId, { apiKey, model, keyTarget = '
     }
   }
 
+  let effectiveModel = null;
+  if (model !== undefined && model !== null && String(model).trim() !== '' && model !== 'auto') {
+    if (!isCompatibleGeminiModel(model)) {
+      throw new AppError(
+        `Unsupported or incompatible Gemini model "${model}".`,
+        400,
+        'UNSUPPORTED_MODEL'
+      );
+    }
+    effectiveModel = model.trim().replace(/^models\//i, '');
+  } else {
+    // Auto mode: pick the healthiest eligible discovered model for this exact key
+    const discovery = await discoverEligibleModelsForKey({
+      apiKey: keyToTest,
+      keySource: testedSource,
+      timeoutMs: 4000,
+    }).catch(() => ({ models: getBaselineModelCatalog() }));
+
+    const ordered = buildOrderedModelsForKey({
+      apiKey: keyToTest,
+      discoveredModels: discovery.models,
+      preferredModel: resolveEffectivePreferredModelForUser(user),
+      fallbackModel: env.geminiFallbackModel,
+      autoModelSelection: isAutoModelSelectionEnabled(user),
+    });
+    effectiveModel = ordered[0] || resolveEffectivePreferredModelForUser(user);
+  }
+
   const result = await testGeminiConnection({
     apiKey: keyToTest,
     model: effectiveModel,
@@ -449,7 +598,7 @@ export const testActiveGeminiKey = async (userId, { apiKey, model, keyTarget = '
 
   const labelMap = {
     ENTERED_KEY: 'Entered Backup Key (Not Saved Yet)',
-    BACKUP_CUSTOM: 'Saved Backup Key (Personal)',
+    BACKUP_CUSTOM: 'Saved Backup Key (Settings)',
     PRIMARY_ENV: 'Primary Key (.env)',
   };
 
@@ -474,10 +623,26 @@ export const testActiveGeminiKey = async (userId, { apiKey, model, keyTarget = '
 };
 
 /**
- * Permanently clears the authenticated user's custom Gemini key and reverts to backend default.
+ * Permanently clears the authenticated user's encrypted backup Gemini key.
  */
 export const removeUserCustomGeminiKey = async (userId) => {
-  const updatedUser = await User.findByIdAndUpdate(
+  const existing = await User.findById(userId)
+    .select('+llmSettings.customGeminiKeyEncrypted')
+    .lean();
+
+  if (!existing) {
+    throw new AppError('Authenticated user not found.', 404, 'USER_NOT_FOUND');
+  }
+
+  if (existing?.llmSettings?.customGeminiKeyEncrypted) {
+    try {
+      clearKeyCooldownForKey(decryptApiKey(existing.llmSettings.customGeminiKeyEncrypted));
+    } catch {
+      // Safe to clear record even if ciphertext can no longer decrypt
+    }
+  }
+
+  await User.findByIdAndUpdate(
     userId,
     {
       $set: {
@@ -488,10 +653,6 @@ export const removeUserCustomGeminiKey = async (userId) => {
     },
     { new: true }
   ).lean();
-
-  if (!updatedUser) {
-    throw new AppError('Authenticated user not found.', 404, 'USER_NOT_FOUND');
-  }
 
   return getSystemAndUserSettings(userId);
 };

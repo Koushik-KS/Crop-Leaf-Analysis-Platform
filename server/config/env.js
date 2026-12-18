@@ -21,7 +21,22 @@ const env = {
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
   geminiFallbackModel: process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite',
-  geminiTimeoutMs: Number(process.env.GEMINI_TIMEOUT_MS) || 60000,
+  geminiAttemptTimeoutMs: Math.min(
+    Math.max(Number(process.env.GEMINI_ATTEMPT_TIMEOUT_MS) || 14000, 3000),
+    30000
+  ),
+  geminiTimeoutMs: Math.min(
+    Math.max(Number(process.env.GEMINI_TIMEOUT_MS) || 45000, 10000),
+    60000
+  ),
+  geminiWorkflowTimeoutMs: Math.min(
+    Math.max(Number(process.env.GEMINI_WORKFLOW_TIMEOUT_MS) || 90000, 15000),
+    95000
+  ),
+  geminiBatchTimeoutMs: Math.min(
+    Math.max(Number(process.env.GEMINI_BATCH_TIMEOUT_MS) || 135000, 30000),
+    180000
+  ),
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
   cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
   cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || '',
