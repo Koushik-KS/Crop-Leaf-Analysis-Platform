@@ -102,6 +102,7 @@ const WeatherPredictionPage = () => {
   const [locatingGps, setLocatingGps] = useState(false);
 
   const [locationError, setLocationError] = useState('');
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState(null);
   const [weatherError, setWeatherError] = useState('');
   const [lastRequestParams, setLastRequestParams] = useState(null);
 
@@ -137,6 +138,7 @@ const WeatherPredictionPage = () => {
   }, [language]);
 
   const handleSelectMatchedLocation = async (loc) => {
+    setGpsAccuracyMeters(null);
     setSelectedLocation(loc);
     await loadIntelligenceForParams(
       {
@@ -161,6 +163,7 @@ const WeatherPredictionPage = () => {
     }
 
     setLocationError('');
+    setGpsAccuracyMeters(null);
     setWeatherError('');
     setSearchingLocations(true);
 
@@ -199,8 +202,10 @@ const WeatherPredictionPage = () => {
   };
 
   const handleUseMyLocation = () => {
+    if (locatingGps || loadingWeather) return;
     setLocationError('');
     setWeatherError('');
+    setGpsAccuracyMeters(null);
 
     if (!navigator.geolocation) {
       setLocationError(t('weather.geoUnsupported'));
@@ -213,6 +218,10 @@ const WeatherPredictionPage = () => {
         setLocatingGps(false);
         const lat = Number(position.coords.latitude.toFixed(4));
         const lon = Number(position.coords.longitude.toFixed(4));
+        const accuracyM = Number.isFinite(position.coords.accuracy)
+          ? Math.round(position.coords.accuracy)
+          : null;
+        setGpsAccuracyMeters(accuracyM);
         setMatchingLocations([]);
 
         await loadIntelligenceForParams(
@@ -232,7 +241,7 @@ const WeatherPredictionPage = () => {
           setLocationError(t('weather.geoUnavailable'));
         }
       },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   };
 
@@ -336,6 +345,15 @@ const WeatherPredictionPage = () => {
                 {t('weather.source', { val: weatherBundle.provider })}
               </Badge>
             )}
+          </div>
+        )}
+
+        {gpsAccuracyMeters !== null && gpsAccuracyMeters > 25000 && (
+          <div className="kv-alert kv-alert-warning" style={{ marginTop: 10 }} role="status">
+            <FiAlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              Browser reported coarse network location (±{Math.round(gpsAccuracyMeters / 1000)} km accuracy) instead of precise GPS/Wi-Fi. If your ISP routes through another city, search your exact city/town above.
+            </span>
           </div>
         )}
 

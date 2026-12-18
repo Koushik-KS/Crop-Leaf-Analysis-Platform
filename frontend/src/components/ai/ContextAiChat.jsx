@@ -11,7 +11,10 @@ import {
 import Badge from '../common/Badge';
 import Button from '../common/Button';
 import { useLanguage } from '../../context/LanguageContext';
-import { sendContextualChatMessage } from '../../services/aiService';
+import {
+  createClientRequestId,
+  sendContextualChatMessage,
+} from '../../services/aiService';
 
 // Preserve conversation turns across tab switches while keeping sessions isolated per analysis
 const chatSessions = new Map();
@@ -26,6 +29,14 @@ const setSessionMessages = (sessionKey, messages) => {
     chatSessions.delete(oldestKey);
   }
   chatSessions.set(sessionKey, messages);
+};
+
+const makeMessageId = (prefix) => {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now()}-${rand}`;
 };
 
 const ContextAiChat = ({
@@ -45,10 +56,13 @@ const ContextAiChat = ({
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState('');
   const endRef = useRef(null);
+  const sendingRef = useRef(false);
+  const pendingRequestRef = useRef(null);
 
   useEffect(() => {
     setMessages(getSessionMessages(effectiveKey));
     setChatError('');
+    pendingRequestRef.current = null;
   }, [effectiveKey]);
 
   useEffect(() => {
@@ -67,27 +81,38 @@ const ContextAiChat = ({
 
   const handleSend = async (explicitText) => {
     const text = String(explicitText !== undefined ? explicitText : draft).trim();
-    if (!text || sending) return;
+    if (!text || sendingRef.current || sending) return;
 
-    const priorTurns = messages.map((m) => ({
+    // Acquire synchronous lock immediately so rapid Enter or double-clicks cannot fire duplicates
+    sendingRef.current = true;
+    setSending(true);
+    setChatError('');
+
+    const isSameRetry =
+      pendingRequestRef.current && pendingRequestRef.current.text === text;
+    const clientRequestId = isSameRetry
+      ? pendingRequestRef.current.requestId
+      : createClientRequestId();
+    pendingRequestRef.current = { text, requestId: clientRequestId };
+
+    const priorMessages = getSessionMessages(effectiveKey);
+    const priorTurns = priorMessages.map((m) => ({
       role: m.role,
       content: m.content,
     }));
 
     const userMsg = {
-      id: `user-${Date.now()}`,
+      id: makeMessageId('user'),
       role: 'user',
       content: text,
       createdAt: new Date().toISOString(),
     };
 
-    const nextWithUser = [...messages, userMsg];
+    const nextWithUser = [...priorMessages, userMsg];
     updateMessages(nextWithUser);
     if (explicitText === undefined) {
       setDraft('');
     }
-    setChatError('');
-    setSending(true);
 
     try {
       const res = await sendContextualChatMessage({
@@ -98,6 +123,7 @@ const ContextAiChat = ({
         message: text,
         messages: priorTurns,
         language,
+        clientRequestId,
       });
 
       const replyText = res?.data?.reply;
@@ -106,29 +132,41 @@ const ContextAiChat = ({
       }
 
       const assistantMsg = {
-        id: `assistant-${Date.now()}`,
+        id: makeMessageId('assistant'),
         role: 'assistant',
         content: replyText,
         createdAt: res?.data?.generatedAt || new Date().toISOString(),
       };
 
+      pendingRequestRef.current = null;
       updateMessages([...nextWithUser, assistantMsg]);
     } catch (err) {
+      // Roll back the failed optimistic turn so retrying never creates repeated copies of the question
+      updateMessages(priorMessages);
+      setDraft(text);
       setChatError(err?.message || t('chat.errorFallback'));
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (
+      e.key === 'Enter' &&
+      !e.shiftKey &&
+      !e.repeat &&
+      !e.nativeEvent?.isComposing &&
+      e.keyCode !== 229
+    ) {
       e.preventDefault();
       handleSend();
     }
   };
 
   const handleClear = () => {
-    if (sending) return;
+    if (sendingRef.current || sending) return;
+    pendingRequestRef.current = null;
     updateMessages([]);
     setChatError('');
   };

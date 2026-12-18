@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   FiAlertCircle,
   FiAlertTriangle,
@@ -23,7 +23,10 @@ import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
-import { runPlantIdentification } from '../services/aiService';
+import {
+  createClientRequestId,
+  runPlantIdentification,
+} from '../services/aiService';
 
 const PLANT_TAB_DEFS = [
   { id: 'info', labelKey: 'plant.tabInfo', icon: FiInfo },
@@ -99,6 +102,8 @@ const PlantIdentificationPage = () => {
   const [plantIdentification, setPlantIdentification] = useState(null);
   const [savedRecord, setSavedRecord] = useState(null);
   const [apiError, setApiError] = useState('');
+  const analyzingRef = useRef(false);
+  const pendingRequestIdRef = useRef('');
 
   const plantTabs = PLANT_TAB_DEFS.map((tab) => ({
     ...tab,
@@ -111,10 +116,15 @@ const PlantIdentificationPage = () => {
     setPlantIdentification(null);
     setSavedRecord(null);
     setApiError('');
+    pendingRequestIdRef.current = '';
   };
 
   const handleIdentifyClick = async () => {
-    if (!files.length || analyzing) return;
+    if (!files.length || analyzingRef.current || analyzing) return;
+
+    analyzingRef.current = true;
+    const requestId = pendingRequestIdRef.current || createClientRequestId();
+    pendingRequestIdRef.current = requestId;
 
     setAnalyzing(true);
     setApiError('');
@@ -123,8 +133,9 @@ const PlantIdentificationPage = () => {
     setSavedRecord(null);
 
     try {
-      const response = await runPlantIdentification(files[0].file);
+      const response = await runPlantIdentification(files[0].file, requestId);
       const data = response?.data;
+      pendingRequestIdRef.current = '';
 
       setValidationResult(data?.validation || null);
       setPlantIdentification(data?.plantIdentification || null);
@@ -144,17 +155,20 @@ const PlantIdentificationPage = () => {
       const displayMessage = err.message || t('plant.identifyError');
       setApiError(displayMessage);
     } finally {
+      analyzingRef.current = false;
       setAnalyzing(false);
     }
   };
 
   const handleReset = () => {
+    if (analyzingRef.current || analyzing) return;
     files.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     setFiles([]);
     setValidationResult(null);
     setPlantIdentification(null);
     setSavedRecord(null);
     setApiError('');
+    pendingRequestIdRef.current = '';
     setActiveTab('info');
   };
 

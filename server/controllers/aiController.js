@@ -12,6 +12,10 @@ import { resolveRequestLanguage } from '../services/ai/languageUtils.js';
 import { resolveEffectiveGeminiConfigForUser } from '../services/settings/settingsService.js';
 import AppError from '../utils/AppError.js';
 import { sendError, sendSuccess } from '../utils/apiResponse.js';
+import {
+  extractClientRequestId,
+  runIdempotentOperation,
+} from '../utils/requestDeduplicator.js';
 
 const attachDisconnectAbortSignal = (res) => {
   const controller = new AbortController();
@@ -80,89 +84,104 @@ export const detectDisease = async (req, res, next) => {
   try {
     const { buffer, mimeType, size } = req.validatedImage;
     const language = resolveRequestLanguage(req);
-    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+    const clientRequestId = extractClientRequestId(req);
 
-    const result = await orchestrateAIWorkflow(AI_TASKS.DISEASE_DETECTION, {
-      imageBuffer: buffer,
-      mimeType,
-      language,
-      geminiConfig,
-      abortSignal,
+    const outcome = await runIdempotentOperation({
+      scopeKey: `${req.user.id}:disease-detection`,
+      clientRequestId,
+      operation: async () => {
+        const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+
+        const result = await orchestrateAIWorkflow(AI_TASKS.DISEASE_DETECTION, {
+          imageBuffer: buffer,
+          mimeType,
+          language,
+          geminiConfig,
+          abortSignal,
+        });
+
+        if (abortSignal.aborted) {
+          return null;
+        }
+
+        if (!result.executedDiseaseAgent || !result.diseaseAnalysis) {
+          return {
+            statusCode: 200,
+            message: result.validation.message,
+            data: {
+              validation: result.validation,
+              diseaseAnalysis: null,
+              record: null,
+              aiMeta: result.aiMeta || null,
+            },
+          };
+        }
+
+        const storageResult = await uploadImageIfConfigured({
+          imageBuffer: buffer,
+          mimeType,
+          userId: req.user.id,
+          category: 'disease-detection',
+        });
+        uploadedPublicId = storageResult.imagePublicId;
+
+        if (abortSignal.aborted) {
+          if (uploadedPublicId) {
+            await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
+            uploadedPublicId = null;
+          }
+          return null;
+        }
+
+        const { diseaseAnalysis, validation } = result;
+
+        const savedRecord = await DiseaseAnalysis.create({
+          user: req.user.id,
+          crop: diseaseAnalysis.crop,
+          status: diseaseAnalysis.status,
+          diseaseName: diseaseAnalysis.diseaseName,
+          confidence: diseaseAnalysis.confidence,
+          severity: diseaseAnalysis.severity,
+          estimatedAffectedAreaPercent: diseaseAnalysis.estimatedAffectedAreaPercent,
+          aiResult: {
+            validation,
+            diseaseAnalysis,
+          },
+          imageUrl: storageResult.imageUrl,
+          imagePublicId: storageResult.imagePublicId,
+          imageStorageStatus: storageResult.storageStatus,
+          imageStorageError: storageResult.storageError,
+          imageMetadata: {
+            mimeType,
+            sizeBytes: size,
+          },
+        });
+
+        return {
+          statusCode: 200,
+          message: diseaseAnalysis.summary,
+          data: {
+            validation,
+            diseaseAnalysis,
+            aiMeta: result.aiMeta || null,
+            record: {
+              id: savedRecord._id.toString(),
+              imageUrl: savedRecord.imageUrl,
+              imagePublicId: savedRecord.imagePublicId,
+              storageStatus: savedRecord.imageStorageStatus,
+              storageError: savedRecord.imageStorageError,
+              createdAt: savedRecord.createdAt,
+            },
+          },
+        };
+      },
     });
 
-    if (abortSignal.aborted) {
+    if (!outcome || abortSignal.aborted) {
       return;
     }
 
-    if (!result.executedDiseaseAgent || !result.diseaseAnalysis) {
-      return sendSuccess(res, {
-        statusCode: 200,
-        message: result.validation.message,
-        data: {
-          validation: result.validation,
-          diseaseAnalysis: null,
-          record: null,
-          aiMeta: result.aiMeta || null,
-        },
-      });
-    }
-
-    const storageResult = await uploadImageIfConfigured({
-      imageBuffer: buffer,
-      mimeType,
-      userId: req.user.id,
-      category: 'disease-detection',
-    });
-    uploadedPublicId = storageResult.imagePublicId;
-
-    if (abortSignal.aborted) {
-      if (uploadedPublicId) {
-        await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
-      }
-      return;
-    }
-
-    const { diseaseAnalysis, validation } = result;
-
-    const savedRecord = await DiseaseAnalysis.create({
-      user: req.user.id,
-      crop: diseaseAnalysis.crop,
-      status: diseaseAnalysis.status,
-      diseaseName: diseaseAnalysis.diseaseName,
-      confidence: diseaseAnalysis.confidence,
-      severity: diseaseAnalysis.severity,
-      estimatedAffectedAreaPercent: diseaseAnalysis.estimatedAffectedAreaPercent,
-      aiResult: {
-        validation,
-        diseaseAnalysis,
-      },
-      imageUrl: storageResult.imageUrl,
-      imagePublicId: storageResult.imagePublicId,
-      imageStorageStatus: storageResult.storageStatus,
-      imageStorageError: storageResult.storageError,
-      imageMetadata: {
-        mimeType,
-        sizeBytes: size,
-      },
-    });
-
-    return sendSuccess(res, {
-      statusCode: 200,
-      message: diseaseAnalysis.summary,
-      data: {
-        validation,
-        diseaseAnalysis,
-        aiMeta: result.aiMeta || null,
-        record: {
-          id: savedRecord._id.toString(),
-          imageUrl: savedRecord.imageUrl,
-          imagePublicId: savedRecord.imagePublicId,
-          storageStatus: savedRecord.imageStorageStatus,
-          storageError: savedRecord.imageStorageError,
-          createdAt: savedRecord.createdAt,
-        },
-      },
-    });
+    return sendSuccess(res, outcome);
   } catch (err) {
     if (uploadedPublicId) {
       await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
@@ -263,92 +282,106 @@ export const identifyPlant = async (req, res, next) => {
   try {
     const { buffer, mimeType, size } = req.validatedImage;
     const language = resolveRequestLanguage(req);
-    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+    const clientRequestId = extractClientRequestId(req);
 
-    const result = await orchestrateAIWorkflow(AI_TASKS.PLANT_IDENTIFICATION, {
-      imageBuffer: buffer,
-      mimeType,
-      language,
-      geminiConfig,
-      abortSignal,
+    const outcome = await runIdempotentOperation({
+      scopeKey: `${req.user.id}:plant-identification`,
+      clientRequestId,
+      operation: async () => {
+        const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+
+        const result = await orchestrateAIWorkflow(AI_TASKS.PLANT_IDENTIFICATION, {
+          imageBuffer: buffer,
+          mimeType,
+          language,
+          geminiConfig,
+          abortSignal,
+        });
+
+        if (abortSignal.aborted) {
+          return null;
+        }
+
+        if (!result.executedPlantAgent || !result.plantIdentification) {
+          return {
+            statusCode: 200,
+            message: result.validation.message,
+            data: {
+              validation: result.validation,
+              plantIdentification: null,
+              record: null,
+              aiMeta: result.aiMeta || null,
+            },
+          };
+        }
+
+        const storageResult = await uploadImageIfConfigured({
+          imageBuffer: buffer,
+          mimeType,
+          userId: req.user.id,
+          category: 'plant-identification',
+        });
+        uploadedPublicId = storageResult.imagePublicId;
+
+        if (abortSignal.aborted) {
+          if (uploadedPublicId) {
+            await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
+            uploadedPublicId = null;
+          }
+          return null;
+        }
+
+        const { plantIdentification, validation } = result;
+
+        const savedRecord = await PlantIdentification.create({
+          user: req.user.id,
+          crop: plantIdentification.crop,
+          status: plantIdentification.status,
+          commonName: plantIdentification.commonName,
+          scientificName: plantIdentification.scientificName,
+          confidence: plantIdentification.confidence,
+          aiResult: {
+            validation,
+            plantIdentification,
+          },
+          imageUrl: storageResult.imageUrl,
+          imagePublicId: storageResult.imagePublicId,
+          imageStorageStatus: storageResult.storageStatus,
+          imageStorageError: storageResult.storageError,
+          imageMetadata: {
+            mimeType,
+            sizeBytes: size,
+          },
+        });
+
+        return {
+          statusCode: 200,
+          message:
+            plantIdentification.status === 'IDENTIFIED'
+              ? `${plantIdentification.commonName} identified successfully.`
+              : plantIdentification.plantDescription,
+          data: {
+            validation,
+            plantIdentification,
+            aiMeta: result.aiMeta || null,
+            record: {
+              id: savedRecord._id.toString(),
+              imageUrl: savedRecord.imageUrl,
+              imagePublicId: savedRecord.imagePublicId,
+              storageStatus: savedRecord.imageStorageStatus,
+              storageError: savedRecord.storageError,
+              createdAt: savedRecord.createdAt,
+            },
+          },
+        };
+      },
     });
 
-    if (abortSignal.aborted) {
+    if (!outcome || abortSignal.aborted) {
       return;
     }
 
-    if (!result.executedPlantAgent || !result.plantIdentification) {
-      return sendSuccess(res, {
-        statusCode: 200,
-        message: result.validation.message,
-        data: {
-          validation: result.validation,
-          plantIdentification: null,
-          record: null,
-          aiMeta: result.aiMeta || null,
-        },
-      });
-    }
-
-    const storageResult = await uploadImageIfConfigured({
-      imageBuffer: buffer,
-      mimeType,
-      userId: req.user.id,
-      category: 'plant-identification',
-    });
-    uploadedPublicId = storageResult.imagePublicId;
-
-    if (abortSignal.aborted) {
-      if (uploadedPublicId) {
-        await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
-        uploadedPublicId = null;
-      }
-      return;
-    }
-
-    const { plantIdentification, validation } = result;
-
-    const savedRecord = await PlantIdentification.create({
-      user: req.user.id,
-      crop: plantIdentification.crop,
-      status: plantIdentification.status,
-      commonName: plantIdentification.commonName,
-      scientificName: plantIdentification.scientificName,
-      confidence: plantIdentification.confidence,
-      aiResult: {
-        validation,
-        plantIdentification,
-      },
-      imageUrl: storageResult.imageUrl,
-      imagePublicId: storageResult.imagePublicId,
-      imageStorageStatus: storageResult.storageStatus,
-      imageStorageError: storageResult.storageError,
-      imageMetadata: {
-        mimeType,
-        sizeBytes: size,
-      },
-    });
-
-    return sendSuccess(res, {
-      statusCode: 200,
-      message:
-        plantIdentification.status === 'IDENTIFIED'
-          ? `${plantIdentification.commonName} identified successfully.`
-          : plantIdentification.plantDescription,
-      data: {
-        validation,
-        plantIdentification,
-        aiMeta: result.aiMeta || null,
-        record: {
-          id: savedRecord._id.toString(),
-          imageUrl: savedRecord.imageUrl,
-          imagePublicId: savedRecord.imagePublicId,
-          storageStatus: savedRecord.imageStorageStatus,
-          storageError: savedRecord.storageError,
-          createdAt: savedRecord.createdAt,
-        },
-      },
-    });
+    return sendSuccess(res, outcome);
   } catch (err) {
     if (uploadedPublicId) {
       await deleteCloudinaryAssets([uploadedPublicId]).catch(() => {});
@@ -453,147 +486,168 @@ export const analyzeBatch = async (req, res, next) => {
   try {
     const items = req.validatedBatchImages;
     const language = resolveRequestLanguage(req);
-    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
-    const batchResult = await orchestrateAIWorkflow(AI_TASKS.MULTI_IMAGE_ANALYSIS, {
-      items,
-      language,
-      geminiConfig,
-      abortSignal,
-    });
+    const clientRequestId = extractClientRequestId(req);
 
-    if (abortSignal.aborted) {
-      return;
-    }
-
-    const itemsWithStorage = await Promise.all(
-      batchResult.items.map(async (item) => {
-        const source = items.find((src) => src.index === item.index);
-        if (!source?.buffer) return item;
-
-        const storageResult = await uploadImageIfConfigured({
-          imageBuffer: source.buffer,
-          mimeType: source.mimeType,
-          userId: req.user.id,
-          category: 'multi-image-analysis',
+    const outcome = await runIdempotentOperation({
+      scopeKey: `${req.user.id}:multi-image-analysis`,
+      clientRequestId,
+      operation: async () => {
+        const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+        const batchResult = await orchestrateAIWorkflow(AI_TASKS.MULTI_IMAGE_ANALYSIS, {
+          items,
+          language,
+          geminiConfig,
+          abortSignal,
         });
 
-        if (storageResult.imagePublicId) {
-          uploadedPublicIds.push(storageResult.imagePublicId);
+        if (abortSignal.aborted) {
+          return null;
         }
 
-        return {
-          ...item,
-          imageUrl: storageResult.imageUrl,
-          imagePublicId: storageResult.imagePublicId,
-          imageStorageStatus: storageResult.storageStatus,
-          imageStorageError: storageResult.storageError,
-        };
-      })
-    );
+        const batchId = crypto.randomUUID();
+        const allItemsFailed =
+          !batchResult.quotaExceeded &&
+          batchResult.summary.successfullyAnalyzed === 0 &&
+          batchResult.summary.rejected === 0 &&
+          batchResult.items.length > 0 &&
+          batchResult.items.every((item) => item.processingStatus === 'FAILED');
 
-    if (abortSignal.aborted) {
-      if (uploadedPublicIds.length > 0) {
-        await deleteCloudinaryAssets(uploadedPublicIds).catch(() => {});
-      }
+        if (allItemsFailed) {
+          const firstFailed = batchResult.items[0];
+          const failureCode = firstFailed?.errorCode || 'AI_UNAVAILABLE';
+          const statusCode =
+            failureCode === 'AI_TIMEOUT'
+              ? 504
+              : failureCode === 'AI_UNAVAILABLE'
+                ? 503
+                : 502;
+
+          return {
+            isError: true,
+            statusCode,
+            message:
+              firstFailed?.rejectionReason ||
+              'AI analysis failed for all uploaded images. Please retry shortly.',
+            error: {
+              code: failureCode,
+              batch: {
+                id: null,
+                batchId,
+                processingStatus: batchResult.processingStatus,
+                quotaExceeded: false,
+                quotaErrorMessage: null,
+                summary: batchResult.summary,
+                items: batchResult.items.map((item) => ({
+                  ...item,
+                  imageUrl: null,
+                  imagePublicId: null,
+                  imageStorageStatus: null,
+                })),
+                createdAt: new Date().toISOString(),
+              },
+            },
+          };
+        }
+
+        const itemsWithStorage = await Promise.all(
+          batchResult.items.map(async (item) => {
+            const source = items.find((src) => src.index === item.index);
+            if (!source?.buffer) return item;
+
+            const storageResult = await uploadImageIfConfigured({
+              imageBuffer: source.buffer,
+              mimeType: source.mimeType,
+              userId: req.user.id,
+              category: 'multi-image-analysis',
+            });
+
+            if (storageResult.imagePublicId) {
+              uploadedPublicIds.push(storageResult.imagePublicId);
+            }
+
+            return {
+              ...item,
+              imageUrl: storageResult.imageUrl,
+              imagePublicId: storageResult.imagePublicId,
+              imageStorageStatus: storageResult.storageStatus,
+              imageStorageError: storageResult.storageError,
+            };
+          })
+        );
+
+        if (abortSignal.aborted) {
+          if (uploadedPublicIds.length > 0) {
+            await deleteCloudinaryAssets(uploadedPublicIds).catch(() => {});
+          }
+          return null;
+        }
+
+        const savedBatch = await MultiImageAnalysis.create({
+          user: req.user.id,
+          batchId,
+          processingStatus: batchResult.processingStatus,
+          quotaExceeded: batchResult.quotaExceeded,
+          quotaErrorMessage: batchResult.quotaErrorMessage,
+          summary: batchResult.summary,
+          items: itemsWithStorage,
+        });
+
+        const responsePayload = {
+          id: savedBatch._id.toString(),
+          batchId: savedBatch.batchId,
+          processingStatus: savedBatch.processingStatus,
+          quotaExceeded: savedBatch.quotaExceeded,
+          quotaErrorMessage: savedBatch.quotaErrorMessage,
+          summary: savedBatch.summary,
+          items: savedBatch.items,
+          createdAt: savedBatch.createdAt,
+        };
+
+        if (
+          batchResult.quotaExceeded &&
+          batchResult.summary.successfullyAnalyzed === 0
+        ) {
+          return {
+            isError: true,
+            statusCode: 429,
+            message:
+              batchResult.quotaErrorMessage ||
+              'Gemini AI quota or rate limit exceeded. Remaining images were not processed.',
+            error: {
+              code: 'AI_RATE_LIMIT',
+              batch: responsePayload,
+            },
+          };
+        }
+
+        const statusCode = batchResult.quotaExceeded ? 207 : 200;
+        const message = batchResult.quotaExceeded
+          ? 'Batch partially completed before Gemini AI quota was reached.'
+          : 'Multi-image batch analysis completed.';
+
+        return {
+          statusCode,
+          message,
+          data: {
+            batch: responsePayload,
+          },
+        };
+      },
+    });
+
+    if (!outcome || abortSignal.aborted) {
       return;
     }
 
-    const batchId = crypto.randomUUID();
-    const allItemsFailed =
-      !batchResult.quotaExceeded &&
-      batchResult.summary.successfullyAnalyzed === 0 &&
-      batchResult.summary.rejected === 0 &&
-      itemsWithStorage.length > 0 &&
-      itemsWithStorage.every((item) => item.processingStatus === 'FAILED');
-
-    if (allItemsFailed) {
-      if (uploadedPublicIds.length > 0) {
-        await deleteCloudinaryAssets(uploadedPublicIds).catch(() => {});
-      }
-      const firstFailed = itemsWithStorage[0];
-      const failureCode = firstFailed?.errorCode || 'AI_UNAVAILABLE';
-      const statusCode =
-        failureCode === 'AI_TIMEOUT'
-          ? 504
-          : failureCode === 'AI_UNAVAILABLE'
-            ? 503
-            : 502;
-
+    if (outcome.isError) {
       return sendError(res, {
-        statusCode,
-        message:
-          firstFailed?.rejectionReason ||
-          'AI analysis failed for all uploaded images. Please retry shortly.',
-        error: {
-          code: failureCode,
-          batch: {
-            id: null,
-            batchId,
-            processingStatus: batchResult.processingStatus,
-            quotaExceeded: false,
-            quotaErrorMessage: null,
-            summary: batchResult.summary,
-            items: itemsWithStorage.map((item) => ({
-            ...item,
-            imageUrl: null,
-            imagePublicId: null,
-            imageStorageStatus: null,
-          })),
-            createdAt: new Date().toISOString(),
-          },
-        },
+        statusCode: outcome.statusCode,
+        message: outcome.message,
+        error: outcome.error,
       });
     }
 
-    const savedBatch = await MultiImageAnalysis.create({
-      user: req.user.id,
-      batchId,
-      processingStatus: batchResult.processingStatus,
-      quotaExceeded: batchResult.quotaExceeded,
-      quotaErrorMessage: batchResult.quotaErrorMessage,
-      summary: batchResult.summary,
-      items: itemsWithStorage,
-    });
-
-    const responsePayload = {
-      id: savedBatch._id.toString(),
-      batchId: savedBatch.batchId,
-      processingStatus: savedBatch.processingStatus,
-      quotaExceeded: savedBatch.quotaExceeded,
-      quotaErrorMessage: savedBatch.quotaErrorMessage,
-      summary: savedBatch.summary,
-      items: savedBatch.items,
-      createdAt: savedBatch.createdAt,
-    };
-
-    if (
-      batchResult.quotaExceeded &&
-      batchResult.summary.successfullyAnalyzed === 0
-    ) {
-      return sendError(res, {
-        statusCode: 429,
-        message:
-          batchResult.quotaErrorMessage ||
-          'Gemini AI quota or rate limit exceeded. Remaining images were not processed.',
-        error: {
-          code: 'AI_RATE_LIMIT',
-          batch: responsePayload,
-        },
-      });
-    }
-
-    const statusCode = batchResult.quotaExceeded ? 207 : 200;
-    const message = batchResult.quotaExceeded
-      ? 'Batch partially completed before Gemini AI quota was reached.'
-      : 'Multi-image batch analysis completed.';
-
-    return sendSuccess(res, {
-      statusCode,
-      message,
-      data: {
-        batch: responsePayload,
-      },
-    });
+    return sendSuccess(res, outcome);
   } catch (err) {
     if (uploadedPublicIds.length > 0) {
       await deleteCloudinaryAssets(uploadedPublicIds).catch(() => {});
@@ -695,30 +749,45 @@ export const runContextualChat = async (req, res, next) => {
     } = req.body || {};
 
     const language = resolveRequestLanguage(req);
-    const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+    const clientRequestId = extractClientRequestId(req);
 
-    const result = await orchestrateAIWorkflow(AI_TASKS.CONTEXTUAL_CHAT, {
-      userId: req.user.id,
-      contextType,
-      recordId,
-      analysisContext,
-      weatherSummary,
-      message,
-      messages,
-      language,
-      geminiConfig,
-      abortSignal,
+    const outcome = await runIdempotentOperation({
+      scopeKey: `${req.user.id}:chat:${contextType || 'default'}:${recordId || 'live'}`,
+      clientRequestId,
+      ttlMs: 120000,
+      operation: async () => {
+        const geminiConfig = await resolveEffectiveGeminiConfigForUser(req.user.id);
+
+        const result = await orchestrateAIWorkflow(AI_TASKS.CONTEXTUAL_CHAT, {
+          userId: req.user.id,
+          contextType,
+          recordId,
+          analysisContext,
+          weatherSummary,
+          message,
+          messages,
+          language,
+          geminiConfig,
+          abortSignal,
+        });
+
+        if (abortSignal.aborted) {
+          return null;
+        }
+
+        return {
+          statusCode: 200,
+          message: 'Contextual AI chat response generated',
+          data: result,
+        };
+      },
     });
 
-    if (abortSignal.aborted) {
+    if (!outcome || abortSignal.aborted) {
       return;
     }
 
-    return sendSuccess(res, {
-      statusCode: 200,
-      message: 'Contextual AI chat response generated',
-      data: result,
-    });
+    return sendSuccess(res, outcome);
   } catch (err) {
     return next(err);
   } finally {

@@ -38,6 +38,31 @@ const formatUptime = (seconds, unavailable = 'Unavailable') => {
   return `${hrs}h ${mins % 60}m`;
 };
 
+const formatKeyPoolHealth = (poolStatus, t) => {
+  if (!poolStatus || !poolStatus.configured || poolStatus.status === 'NOT_CONFIGURED') {
+    return { variant: 'warning', label: t('settings.notConfigured') };
+  }
+  const s = poolStatus.status;
+  if (s === 'HEALTHY') return { variant: 'success', label: t('settings.statusVerified') };
+  if (s === 'READY' || s === 'COOLDOWN_EXPIRED') {
+    return { variant: 'info', label: t('settings.configured') };
+  }
+  if (s === 'QUOTA_EXCEEDED') {
+    const sec = Math.max(1, Math.ceil((poolStatus.cooldownRemainingMs || 0) / 1000));
+    return {
+      variant: 'warning',
+      label: `${t('settings.statusQuotaExceeded')}${sec ? ` (${sec}s)` : ''}`,
+    };
+  }
+  if (s === 'TIMED_OUT') {
+    return { variant: 'warning', label: t('settings.statusTimedOut') };
+  }
+  if (s === 'INVALID_CREDENTIALS' || s === 'DECRYPTION_FAILED') {
+    return { variant: 'danger', label: t('settings.statusInvalidKey') };
+  }
+  return { variant: 'warning', label: t('settings.statusUnavailable') };
+};
+
 const resolveGeminiStatusPresentation = ({
   t,
   testingKey,
@@ -181,7 +206,7 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
 
   if (!isOpen) return null;
 
-  const handleTestKey = async () => {
+  const handleTestKey = async (keyTarget = 'auto') => {
     if (testingKey) return;
     setTestingKey(true);
     setTestResult(null);
@@ -191,8 +216,9 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
     try {
       const trimmed = customKeyInput.trim();
       const res = await testActiveGeminiKey({
-        apiKey: trimmed || undefined,
+        apiKey: keyTarget === 'auto' && trimmed ? trimmed : undefined,
         model: selectedModel || undefined,
+        keyTarget: trimmed && keyTarget === 'auto' ? 'auto' : keyTarget,
       });
       setTestResult(res?.data || null);
     } catch (err) {
@@ -205,6 +231,11 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
         keySource: errDetails.keySource || null,
       });
     } finally {
+      fetchSystemSettings()
+        .then((fresh) => {
+          if (fresh?.data) setSettingsData(fresh.data);
+        })
+        .catch(() => {});
       setTestingKey(false);
     }
   };
@@ -312,6 +343,9 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
   const hasActiveKeyConfigured = Boolean(
     userSettings?.hasCustomKey || gemini?.backendKeyConfigured
   );
+  const primaryPoolBadge = formatKeyPoolHealth(gemini?.primaryKeyStatus, t);
+  const backupPoolBadge = formatKeyPoolHealth(gemini?.backupKeyStatus, t);
+  const activeKeySource = gemini?.activeKeySource || userSettings?.activeKeySource || 'NONE';
   const geminiStatusMeta = resolveGeminiStatusPresentation({
     t,
     testingKey,
@@ -473,28 +507,28 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     <FiCpu size={15} color="var(--kv-primary)" /> {t('settings.aiEngineTitle')}
                   </h3>
 
-                  <div className="kv-settings-status-grid">
+                  <div className="kv-settings-infra-grid">
                     <div className="kv-settings-status-tile">
-                      <span className="kv-settings-tile-label">{t('settings.activeKeySource')}</span>
+                      <span className="kv-settings-tile-label">{t('settings.primaryKeyLabel')}</span>
                       <div className="kv-settings-tile-row">
-                        <Badge
-                          variant={
-                            userSettings?.hasCustomKey
-                              ? 'success'
-                              : gemini?.backendKeyConfigured
-                                ? 'info'
-                                : 'warning'
-                          }
-                        >
-                          {userSettings?.hasCustomKey
-                            ? t('settings.personalKeyActive')
-                            : gemini?.backendKeyConfigured
-                              ? t('settings.defaultKeyActive')
-                              : t('settings.noKeyActive')}
+                        <Badge variant={primaryPoolBadge.variant}>
+                          {primaryPoolBadge.label}
                         </Badge>
-                        <span className="kv-settings-tile-meta">
-                          {userSettings?.effectiveModel}
-                        </span>
+                        {activeKeySource === 'PRIMARY_ENV' && (
+                          <span className="kv-settings-tile-meta">{t('settings.activeKeySource')}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="kv-settings-status-tile">
+                      <span className="kv-settings-tile-label">{t('settings.backupKeyLabel')}</span>
+                      <div className="kv-settings-tile-row">
+                        <Badge variant={backupPoolBadge.variant}>
+                          {backupPoolBadge.label}
+                        </Badge>
+                        {userSettings?.maskedCustomKey && (
+                          <span className="kv-settings-tile-meta">{userSettings.maskedCustomKey}</span>
+                        )}
                       </div>
                     </div>
 
@@ -504,11 +538,13 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         <Badge variant={geminiStatusMeta.variant} icon={GeminiStatusIcon}>
                           {geminiStatusMeta.label}
                         </Badge>
-                        {testResult?.testedModel && (
-                          <span className="kv-settings-tile-meta">
-                            {t('settings.testedModelLabel')}: {testResult.testedModel}
-                          </span>
-                        )}
+                        <span className="kv-settings-tile-meta">
+                          {activeKeySource === 'PRIMARY_ENV'
+                            ? t('settings.primaryActiveBadge')
+                            : activeKeySource === 'BACKUP_CUSTOM'
+                              ? t('settings.backupActiveBadge')
+                              : t('settings.noKeyActive')}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -598,10 +634,10 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                     </h3>
                     {userSettings?.hasCustomKey ? (
                       <Badge variant="success" icon={FiCheckCircle}>
-                        {t('settings.personalKeyActive')} ({userSettings.maskedCustomKey})
+                        {t('settings.backupSavedBadge')} ({userSettings.maskedCustomKey})
                       </Badge>
                     ) : (
-                      <Badge variant="neutral">{t('settings.defaultKeyActive')}</Badge>
+                      <Badge variant="neutral">{t('settings.notConfigured')}</Badge>
                     )}
                   </div>
 
@@ -698,10 +734,24 @@ const SystemSettingsModal = ({ isOpen, onClose, apiHealth, onRefreshHealth }) =>
                         icon={FiCheckCircle}
                         loading={testingKey}
                         disabled={busy}
-                        onClick={handleTestKey}
+                        onClick={() => handleTestKey('auto')}
                       >
                         {t('settings.testKeyBtn')}
                       </Button>
+
+                      {userSettings?.hasCustomKey && gemini?.backendKeyConfigured && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={FiKey}
+                          loading={testingKey}
+                          disabled={busy}
+                          onClick={() => handleTestKey('backup')}
+                        >
+                          {t('settings.testBackupKeyBtn')}
+                        </Button>
+                      )}
 
                       {userSettings?.hasCustomKey && (
                         <Button

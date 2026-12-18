@@ -1,22 +1,31 @@
 import api, { getStoredLanguage } from './api';
 
-export const validateCropImage = async (file) => {
+export const createClientRequestId = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `kv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+export const validateCropImage = async (file, clientRequestId = null) => {
   const formData = new FormData();
   formData.append('image', file);
 
   const response = await api.post('/ai/validate-crop', formData, {
-    timeout: 75000,
+    timeout: 65000,
+    headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;
 };
 
-export const runDiseaseDetection = async (file) => {
+export const runDiseaseDetection = async (file, clientRequestId = null) => {
   const formData = new FormData();
   formData.append('image', file);
 
-  // Two sequential Gemini calls (60s each) + Cloudinary + MongoDB persistence
+  // Two sequential Gemini stages (55s max each) + Cloudinary + MongoDB persistence
   const response = await api.post('/ai/disease-detection', formData, {
-    timeout: 150000,
+    timeout: 120000,
+    headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;
 };
@@ -26,13 +35,14 @@ export const fetchDiseaseHistory = async (limit = 20) => {
   return response.data;
 };
 
-export const runPlantIdentification = async (file) => {
+export const runPlantIdentification = async (file, clientRequestId = null) => {
   const formData = new FormData();
   formData.append('image', file);
 
-  // Two sequential Gemini calls (60s each) + Cloudinary + MongoDB persistence
+  // Two sequential Gemini stages (55s max each) + Cloudinary + MongoDB persistence
   const response = await api.post('/ai/plant-identification', formData, {
-    timeout: 150000,
+    timeout: 120000,
+    headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;
 };
@@ -42,15 +52,16 @@ export const fetchPlantIdentificationHistory = async (limit = 20) => {
   return response.data;
 };
 
-export const runMultiImageAnalysis = async (files) => {
+export const runMultiImageAnalysis = async (files, clientRequestId = null) => {
   const formData = new FormData();
   files.forEach((file) => {
     formData.append('images', file);
   });
 
-  // Up to 5 sequential images (up to 10 Gemini calls + Cloudinary uploads)
+  // Up to 5 images with controlled concurrency (max 2) + Cloudinary uploads
   const response = await api.post('/ai/multi-image-analysis', formData, {
-    timeout: 360000,
+    timeout: 180000,
+    headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
   });
   return response.data;
 };
@@ -68,6 +79,7 @@ export const sendContextualChatMessage = async ({
   message,
   messages = [],
   language,
+  clientRequestId = null,
 }) => {
   const response = await api.post(
     '/ai/chat',
@@ -79,9 +91,11 @@ export const sendContextualChatMessage = async ({
       message,
       messages,
       language: language || getStoredLanguage(),
+      ...(clientRequestId ? { clientRequestId } : {}),
     },
     {
-      timeout: 65000,
+      timeout: 60000,
+      headers: clientRequestId ? { 'X-Client-Request-Id': clientRequestId } : undefined,
     }
   );
   return response.data;

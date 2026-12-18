@@ -213,6 +213,7 @@ export const runContextualChatAgent = async ({
     },
   ];
 
+  let chatMeta = null;
   const reply = await chatGenerator({
     systemInstruction,
     contents,
@@ -220,9 +221,13 @@ export const runContextualChatAgent = async ({
     model: geminiConfig.model,
     fallbackModel: geminiConfig.fallbackModel,
     keySource: geminiConfig.keySource,
+    keyPool: geminiConfig.keyPool,
     timeoutMs,
     stageName: 'Context AI Chat',
     abortSignal,
+    onTelemetry: (meta) => {
+      chatMeta = meta;
+    },
   });
 
   return {
@@ -232,6 +237,7 @@ export const runContextualChatAgent = async ({
     crop: resolvedContextData.crop || null,
     language: normalizedLang,
     reply,
+    aiMeta: chatMeta,
     generatedAt: new Date().toISOString(),
   };
 };

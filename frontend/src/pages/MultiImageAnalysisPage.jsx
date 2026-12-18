@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   FiAlertCircle,
   FiAlertTriangle,
@@ -35,7 +35,10 @@ import Button from '../components/common/Button';
 import { MAX_BATCH_IMAGES } from '../utils/constants';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
-import { runMultiImageAnalysis } from '../services/aiService';
+import {
+  createClientRequestId,
+  runMultiImageAnalysis,
+} from '../services/aiService';
 
 const getItemBadge = (item, tStatus) => {
   if (item.processingStatus === 'REJECTED') {
@@ -85,6 +88,8 @@ const MultiImageAnalysisPage = () => {
   const [previewMap, setPreviewMap] = useState({});
   const [selectedIndex, setSelectedIndex] = useState(null);
   const [apiError, setApiError] = useState('');
+  const analyzingRef = useRef(false);
+  const pendingRequestIdRef = useRef('');
 
   const handleFilesChange = (nextFiles) => {
     setFiles(nextFiles);
@@ -92,10 +97,15 @@ const MultiImageAnalysisPage = () => {
     setPreviewMap({});
     setSelectedIndex(null);
     setApiError('');
+    pendingRequestIdRef.current = '';
   };
 
   const handleBatchAnalyze = async () => {
-    if (!files.length || analyzing) return;
+    if (!files.length || analyzingRef.current || analyzing) return;
+
+    analyzingRef.current = true;
+    const requestId = pendingRequestIdRef.current || createClientRequestId();
+    pendingRequestIdRef.current = requestId;
 
     const currentPreviews = {};
     files.forEach((entry, idx) => {
@@ -109,8 +119,12 @@ const MultiImageAnalysisPage = () => {
     setPreviewMap(currentPreviews);
 
     try {
-      const response = await runMultiImageAnalysis(files.map((entry) => entry.file));
+      const response = await runMultiImageAnalysis(
+        files.map((entry) => entry.file),
+        requestId
+      );
       const batch = response?.data?.batch;
+      pendingRequestIdRef.current = '';
       setBatchResult(batch);
 
       if (batch?.items?.length) {
@@ -142,17 +156,20 @@ const MultiImageAnalysisPage = () => {
       const msg = err.message || t('multi.batchError');
       setApiError(msg);
     } finally {
+      analyzingRef.current = false;
       setAnalyzing(false);
     }
   };
 
   const handleReset = () => {
+    if (analyzingRef.current || analyzing) return;
     files.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     setFiles([]);
     setBatchResult(null);
     setPreviewMap({});
     setSelectedIndex(null);
     setApiError('');
+    pendingRequestIdRef.current = '';
   };
 
   const summary = batchResult?.summary || null;

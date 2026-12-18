@@ -33,6 +33,7 @@ export const runCropValidationAgent = async ({
     model: geminiConfig.model,
     fallbackModel: geminiConfig.fallbackModel,
     keySource: geminiConfig.keySource,
+    keyPool: geminiConfig.keyPool,
     timeoutMs,
     stageName: 'Crop Validation',
     abortSignal,

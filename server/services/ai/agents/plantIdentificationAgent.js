@@ -44,6 +44,7 @@ export const runPlantIdentificationAgent = async ({
     model: geminiConfig.model,
     fallbackModel: geminiConfig.fallbackModel,
     keySource: geminiConfig.keySource,
+    keyPool: geminiConfig.keyPool,
     timeoutMs,
     stageName: 'Plant Identification',
     abortSignal,

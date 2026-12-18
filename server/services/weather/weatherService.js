@@ -375,10 +375,10 @@ export const reverseGeocodeCoordinates = async (lat, lon, options = {}) => {
         return first;
       }
     } else if (options.enableReverseGeocode !== false) {
-      const url = `${NOMINATIM_REVERSE_URL}?format=jsonv2&lat=${coords.lat}&lon=${coords.lon}&zoom=10&addressdetails=1`;
+      const url = `${NOMINATIM_REVERSE_URL}?format=jsonv2&lat=${coords.lat}&lon=${coords.lon}&zoom=12&addressdetails=1`;
       const data = await fetchJsonWithTimeout(url, {
         fetchFn: options.fetchFn,
-        timeoutMs: 4000,
+        timeoutMs: 6000,
         headers: {
           'User-Agent': 'KisanVision-AI/1.0 (Agricultural Weather Intelligence)',
         },
@@ -389,7 +389,9 @@ export const reverseGeocodeCoordinates = async (lat, lon, options = {}) => {
         addr.city ||
         addr.town ||
         addr.village ||
+        addr.municipality ||
         addr.suburb ||
+        addr.city_district ||
         addr.county ||
         addr.state_district ||
         null;

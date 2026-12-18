@@ -62,16 +62,29 @@ const buildNotProcessedItem = (item, reason, errorCode = 'NOT_PROCESSED', valida
   diseaseAnalysis: null,
 });
 
+const MAX_BATCH_CONCURRENCY = 2;
+
+const buildQuotaStoppedItem = (item, isKn) =>
+  buildNotProcessedItem(
+    item,
+    isKn
+      ? 'ಈ ಬ್ಯಾಚ್‌ನಲ್ಲಿ Gemini AI ಕೋಟಾ ಅಥವಾ ದರ ಮಿತಿ ಮುಗಿದಿರುವುದರಿಂದ ಈ ಚಿತ್ರವನ್ನು ವಿಶ್ಲೇಷಿಸಲಾಗಿಲ್ಲ.'
+      : 'Not processed because Gemini AI quota or rate limit was exceeded earlier in this batch.',
+    'QUOTA_STOPPED',
+    'NOT_PROCESSED'
+  );
+
 /**
  * Multi Image Analysis Agent:
- * Processes up to 5 images sequentially via the single-image Crop Validation -> Disease Detection
- * orchestrator workflow, halting further Gemini calls immediately if quota/rate limits are reached.
+ * Processes up to 5 images with controlled concurrency (warming key-pool health on item 0,
+ * then running remaining valid images at concurrency=2) and halts immediately if quota is reached.
  */
 export const runMultiImageAgent = async ({
   items,
   language = 'en',
   runSingleImageAnalysis,
   abortSignal,
+  concurrency = MAX_BATCH_CONCURRENCY,
 }) => {
   const isKn = normalizeLanguage(language) === 'kn';
   if (!Array.isArray(items) || items.length === 0) {
@@ -90,11 +103,13 @@ export const runMultiImageAgent = async ({
     );
   }
 
-  const results = [];
+  const results = new Array(items.length);
   let quotaExceeded = false;
   let quotaErrorMessage = null;
+  let fatalError = null;
 
-  for (const item of items) {
+  const processItemAt = async (pos) => {
+    const item = items[pos];
     if (abortSignal?.aborted) {
       throw new AppError(
         'Client disconnected before Multi-Image Analysis finished.',
@@ -103,23 +118,18 @@ export const runMultiImageAgent = async ({
       );
     }
 
+    if (fatalError) {
+      throw fatalError;
+    }
+
     if (!item.binaryValid) {
-      results.push(buildRejectedBinaryItem(item, isKn));
-      continue;
+      results[pos] = buildRejectedBinaryItem(item, isKn);
+      return;
     }
 
     if (quotaExceeded) {
-      results.push(
-        buildNotProcessedItem(
-          item,
-          isKn
-            ? 'ಈ ಬ್ಯಾಚ್‌ನಲ್ಲಿ Gemini AI ಕೋಟಾ ಅಥವಾ ದರ ಮಿತಿ ಮುಗಿದಿರುವುದರಿಂದ ಈ ಚಿತ್ರವನ್ನು ವಿಶ್ಲೇಷಿಸಲಾಗಿಲ್ಲ.'
-            : 'Not processed because Gemini AI quota or rate limit was exceeded earlier in this batch.',
-          'QUOTA_STOPPED',
-          'NOT_PROCESSED'
-        )
-      );
-      continue;
+      results[pos] = buildQuotaStoppedItem(item, isKn);
+      return;
     }
 
     try {
@@ -129,7 +139,7 @@ export const runMultiImageAgent = async ({
       });
 
       if (!outcome.executedDiseaseAgent || !outcome.diseaseAnalysis) {
-        results.push({
+        results[pos] = {
           index: item.index,
           fileName: item.fileName,
           mimeType: item.mimeType,
@@ -157,12 +167,12 @@ export const runMultiImageAgent = async ({
           errorCode: outcome.validation.status,
           validation: outcome.validation,
           diseaseAnalysis: null,
-        });
-        continue;
+        };
+        return;
       }
 
       const { validation, diseaseAnalysis } = outcome;
-      results.push({
+      results[pos] = {
         index: item.index,
         fileName: item.fileName,
         mimeType: item.mimeType,
@@ -190,22 +200,20 @@ export const runMultiImageAgent = async ({
         errorCode: null,
         validation,
         diseaseAnalysis,
-      });
+      };
     } catch (err) {
       if (err?.code === 'AI_RATE_LIMIT' || err?.statusCode === 429) {
         quotaExceeded = true;
         quotaErrorMessage =
           err.message ||
           'AI service rate limit or quota exceeded. Please try again later.';
-        results.push(
-          buildNotProcessedItem(
-            item,
-            quotaErrorMessage,
-            'AI_RATE_LIMIT',
-            'AI_RATE_LIMIT'
-          )
+        results[pos] = buildNotProcessedItem(
+          item,
+          quotaErrorMessage,
+          'AI_RATE_LIMIT',
+          'AI_RATE_LIMIT'
         );
-        continue;
+        return;
       }
 
       if (
@@ -216,10 +224,11 @@ export const runMultiImageAgent = async ({
         err?.code === 'AI_PERMISSION_DENIED' ||
         err?.code === 'AI_MODEL_UNAVAILABLE'
       ) {
+        fatalError = err;
         throw err;
       }
 
-      results.push({
+      results[pos] = {
         ...buildNotProcessedItem(
           item,
           err.message || 'Unable to analyze this image.',
@@ -227,11 +236,50 @@ export const runMultiImageAgent = async ({
           err.code || 'AI_SERVICE_ERROR'
         ),
         processingStatus: 'FAILED',
-      });
+      };
     }
+  };
+
+  let startCursor = 0;
+  while (startCursor < items.length) {
+    await processItemAt(startCursor);
+    const ranAi = items[startCursor].binaryValid;
+    startCursor += 1;
+    if (ranAi) break;
   }
 
-  const summary = calculateBatchSummary(results);
+  if (startCursor < items.length) {
+    const remainingIndices = [];
+    for (let i = startCursor; i < items.length; i += 1) {
+      remainingIndices.push(i);
+    }
+
+    const effectiveConcurrency = Math.min(
+      Math.max(1, Number(concurrency) || 1),
+      remainingIndices.length
+    );
+
+    let queueCursor = 0;
+    const worker = async () => {
+      while (queueCursor < remainingIndices.length) {
+        if (fatalError || abortSignal?.aborted) break;
+        const pos = remainingIndices[queueCursor];
+        queueCursor += 1;
+        await processItemAt(pos);
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: effectiveConcurrency }, () => worker())
+    );
+  }
+
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  const finalResults = results.filter(Boolean);
+  const summary = calculateBatchSummary(finalResults);
   const processingStatus = quotaExceeded
     ? 'PARTIAL_QUOTA_EXCEEDED'
     : summary.rejected > 0 || summary.notProcessed > 0
@@ -244,6 +292,6 @@ export const runMultiImageAgent = async ({
     quotaExceeded,
     quotaErrorMessage,
     summary,
-    items: results,
+    items: finalResults,
   };
 };

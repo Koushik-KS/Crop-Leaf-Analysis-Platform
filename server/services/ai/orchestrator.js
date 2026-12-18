@@ -32,14 +32,22 @@ const buildWorkflowAiMeta = (geminiConfig, ...stageOutputs) => {
     .map((item) => item?.[AI_META_SYMBOL])
     .filter(Boolean);
   const fallbackStage = stages.find((s) => s.fallbackUsed) || null;
+  const switchedStage = stages.find((s) => s.switchedFromPrimary) || null;
   const lastStage = stages[stages.length - 1] || null;
   return {
-    keySource: lastStage?.keySource || geminiConfig?.keySource || 'SERVER_DEFAULT',
+    keySource:
+      switchedStage?.keySource ||
+      lastStage?.keySource ||
+      geminiConfig?.keySource ||
+      'PRIMARY_ENV',
+    switchedFromPrimary: Boolean(switchedStage?.switchedFromPrimary),
+    primaryFailureReason: switchedStage?.primaryFailureReason || null,
     requestedModel: geminiConfig?.model || lastStage?.requestedModel || null,
     modelUsed: fallbackStage?.modelUsed || lastStage?.modelUsed || geminiConfig?.model || null,
     fallbackUsed: Boolean(fallbackStage),
     stages: stages.map((s) => ({
       stage: s.stage,
+      keySource: s.keySource,
       modelUsed: s.modelUsed,
       fallbackUsed: Boolean(s.fallbackUsed),
       attempts: s.attempts,

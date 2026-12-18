@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   FiActivity,
   FiAlertCircle,
@@ -25,7 +25,10 @@ import Badge from '../components/common/Badge';
 import Button from '../components/common/Button';
 import { useLanguage } from '../context/LanguageContext';
 import { useToast } from '../context/ToastContext';
-import { runDiseaseDetection } from '../services/aiService';
+import {
+  createClientRequestId,
+  runDiseaseDetection,
+} from '../services/aiService';
 
 const RESULT_TAB_DEFS = [
   { id: 'info', labelKey: 'disease.tabInfo', icon: FiFileText },
@@ -116,6 +119,8 @@ const DiseaseDetectionPage = () => {
   const [diseaseAnalysis, setDiseaseAnalysis] = useState(null);
   const [savedRecord, setSavedRecord] = useState(null);
   const [apiError, setApiError] = useState('');
+  const analyzingRef = useRef(false);
+  const pendingRequestIdRef = useRef('');
 
   const resultTabs = RESULT_TAB_DEFS.map((tab) => ({
     ...tab,
@@ -128,10 +133,15 @@ const DiseaseDetectionPage = () => {
     setDiseaseAnalysis(null);
     setSavedRecord(null);
     setApiError('');
+    pendingRequestIdRef.current = '';
   };
 
   const handleAnalyzeClick = async () => {
-    if (!files.length || analyzing) return;
+    if (!files.length || analyzingRef.current || analyzing) return;
+
+    analyzingRef.current = true;
+    const requestId = pendingRequestIdRef.current || createClientRequestId();
+    pendingRequestIdRef.current = requestId;
 
     setAnalyzing(true);
     setApiError('');
@@ -140,8 +150,9 @@ const DiseaseDetectionPage = () => {
     setSavedRecord(null);
 
     try {
-      const response = await runDiseaseDetection(files[0].file);
+      const response = await runDiseaseDetection(files[0].file, requestId);
       const data = response?.data;
+      pendingRequestIdRef.current = '';
 
       setValidationResult(data?.validation || null);
       setDiseaseAnalysis(data?.diseaseAnalysis || null);
@@ -163,17 +174,20 @@ const DiseaseDetectionPage = () => {
       const msg = err.message || t('disease.analysisError');
       setApiError(msg);
     } finally {
+      analyzingRef.current = false;
       setAnalyzing(false);
     }
   };
 
   const handleReset = () => {
+    if (analyzingRef.current || analyzing) return;
     files.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     setFiles([]);
     setValidationResult(null);
     setDiseaseAnalysis(null);
     setSavedRecord(null);
     setApiError('');
+    pendingRequestIdRef.current = '';
     setActiveTab('info');
   };
 
